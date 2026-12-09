@@ -1,98 +1,228 @@
-const rateLimit = require('express-rate-limit');
-const slowDown = require('express-slow-down');
+const rateLimit = require("express-rate-limit");
+const slowDown = require("express-slow-down");
+const { errorRes } = require("../utility");
+const { getSetting } = require("../models/system-setting.model");
 
-// General API rate limiting
-const apiLimiter = rateLimit({
-  windowMs: (process.env.RATE_LIMIT_WINDOW || 15) * 60 * 1000, // 15 minutes
-  max: process.env.RATE_LIMIT_MAX_REQUESTS || 100, // limit each IP to 100 requests per windowMs
-  message: {
-    error: 'Too many requests from this IP, please try again later.',
-    retryAfter: Math.ceil((process.env.RATE_LIMIT_WINDOW || 15) * 60)
-  },
-  standardHeaders: true, // Return rate limit info in the `RateLimit-*` headers
-  legacyHeaders: false, // Disable the `X-RateLimit-*` headers
-  skip: (req) => {
-    // Skip rate limiting for admin users (optional)
-    return req.user && req.user.accountType === 'admin';
+const { MemoryStore } = rateLimit;
+
+// Each limiter gets its own store so budgets never leak across limiters.
+const stores = [];
+
+function makeStore() {
+  const store = new MemoryStore();
+  stores.push(store);
+  return store;
+}
+
+const EXEMPT_PREFIXES = [
+  "/health",
+  "/ready",
+  "/api/internal/cron",
+];
+
+function isExempt(req) {
+  const path = (req && (req.path || req.originalUrl)) || "";
+  return EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+const SETTINGS_TTL_MS = 30 * 1000;
+let settingsCache = null;
+let settingsCacheAt = 0;
+let settingsInFlight = null;
+
+/**
+ * Read the (configurable) rate-limit settings, cached for 30 seconds so a
+ * settings change applies without a restart but does not hit Mongo on every
+ * request. Falls back to the Phase 0 keys for backwards compatibility.
+ */
+async function getRateLimitSettings(force = false) {
+  const now = Date.now();
+  if (!force && settingsCache && now - settingsCacheAt < SETTINGS_TTL_MS) {
+    return settingsCache;
   }
-});
+  if (!force && settingsInFlight) return settingsInFlight;
 
-// Strict rate limiting for auth endpoints
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // limit each IP to 5 requests per windowMs
-  message: {
-    error: 'Too many authentication attempts, please try again later.',
-    retryAfter: 900 // 15 minutes
-  },
+  settingsInFlight = (async () => {
+    const [
+      enabled,
+      perIpPerMinute,
+      perUserPerMinute,
+      authPer15Minutes,
+      legacyPerIp,
+      legacyPerUser,
+    ] = await Promise.all([
+      getSetting("security.rateLimit.enabled", true),
+      getSetting("security.rateLimit.perIpPerMinute", undefined),
+      getSetting("security.rateLimit.perUserPerMinute", undefined),
+      getSetting("security.rateLimit.authPer15Minutes", 5),
+      getSetting("rateLimit.perIpPerMin", 30),
+      getSetting("rateLimit.perAdminPerMin", 120),
+    ]);
+
+    const config = {
+      enabled: enabled !== false,
+      perIpPerMinute: Number.isFinite(Number(perIpPerMinute))
+        ? Number(perIpPerMinute)
+        : Number(legacyPerIp) || 30,
+      perUserPerMinute: Number.isFinite(Number(perUserPerMinute))
+        ? Number(perUserPerMinute)
+        : Number(legacyPerUser) || 120,
+      authPer15Minutes: Number.isFinite(Number(authPer15Minutes))
+        ? Number(authPer15Minutes)
+        : 5,
+    };
+    settingsCache = config;
+    settingsCacheAt = Date.now();
+    return config;
+  })()
+    .catch((err) => {
+      console.error("[rateLimiter] Failed to load settings:", err.message);
+      return {
+        enabled: true,
+        perIpPerMinute: 30,
+        perUserPerMinute: 120,
+        authPer15Minutes: 5,
+      };
+    })
+    .finally(() => {
+      settingsInFlight = null;
+    });
+
+  return settingsInFlight;
+}
+
+function invalidateRateLimitSettingsCache() {
+  settingsCache = null;
+  settingsCacheAt = 0;
+}
+
+function limitHandler(req, res, _next, options) {
+  return errorRes(
+    res,
+    429,
+    (options && options.message) || "Too many requests, please try again later."
+  );
+}
+
+/**
+ * Per-IP limiter (global). Default: 30 requests/minute/IP.
+ */
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
   standardHeaders: true,
   legacyHeaders: false,
-  skipSuccessfulRequests: true // Don't count successful requests
+  store: makeStore(),
+  limit: async () => (await getRateLimitSettings()).perIpPerMinute,
+  skip: async (req) => {
+    const config = await getRateLimitSettings();
+    return !config.enabled || isExempt(req);
+  },
+  handler: limitHandler,
+  message: "Too many requests from this IP, please try again later.",
 });
 
-// Rate limiting for password reset
+/**
+ * Per-admin limiter. Mounted after authentication has populated req.admin.
+ * Default: 120 requests/minute/admin, keyed by admin id with an IP fallback.
+ */
+const adminUserLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: makeStore(),
+  keyGenerator: (req) =>
+    req.admin && req.admin._id ? `admin:${req.admin._id}` : `ip:${req.ip}`,
+  limit: async () => (await getRateLimitSettings()).perUserPerMinute,
+  skip: async (req) => {
+    const config = await getRateLimitSettings();
+    return !config.enabled || !req.admin || isExempt(req);
+  },
+  handler: limitHandler,
+  message: "Too many requests for this account, please try again later.",
+});
+
+/**
+ * Stricter auth limiter. Default: 5 failed requests/15 minutes/IP.
+ */
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: makeStore(),
+  limit: async () => (await getRateLimitSettings()).authPer15Minutes,
+  skip: async (req) => {
+    const config = await getRateLimitSettings();
+    return !config.enabled || isExempt(req);
+  },
+  skipSuccessfulRequests: true,
+  handler: limitHandler,
+  message: "Too many authentication attempts, please try again later.",
+});
+
+// --- Fixed-window specialist limiters (unchanged semantics) ----------------
+
 const passwordResetLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 3, // limit each IP to 3 password reset attempts per hour
-  message: {
-    error: 'Too many password reset attempts, please try again later.',
-    retryAfter: 3600 // 1 hour
-  },
+  windowMs: 60 * 60 * 1000,
+  max: 3,
+  message: "Too many password reset attempts, please try again later.",
   standardHeaders: true,
-  legacyHeaders: false
+  legacyHeaders: false,
 });
 
-// Rate limiting for order creation
 const orderLimiter = rateLimit({
-  windowMs: 10 * 60 * 1000, // 10 minutes
-  max: 10, // limit each IP to 10 orders per 10 minutes
-  message: {
-    error: 'Too many order attempts, please try again later.',
-    retryAfter: 600 // 10 minutes
-  },
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  message: "Too many order attempts, please try again later.",
   standardHeaders: true,
-  legacyHeaders: false
+  legacyHeaders: false,
 });
 
-// Slow down middleware for repeated requests
-const speedLimiter = slowDown({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  delayAfter: 50, // allow 50 requests per 15 minutes at full speed
-  delayMs: 500, // slow down subsequent requests by 500ms per request
-  maxDelayMs: 20000, // maximum delay of 20 seconds
-  skipSuccessfulRequests: true
-});
-
-// Admin-specific rate limiting
-const adminLimiter = rateLimit({
-  windowMs: 10 * 60 * 1000, // 10 minutes
-  max: 200, // higher limit for admin users
-  message: {
-    error: 'Too many admin requests, please try again later.',
-    retryAfter: 600
-  },
-  standardHeaders: true,
-  legacyHeaders: false
-});
-
-// File upload rate limiting
 const uploadLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20, // limit each IP to 20 uploads per 15 minutes
-  message: {
-    error: 'Too many file uploads, please try again later.',
-    retryAfter: 900
-  },
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: "Too many file uploads, please try again later.",
   standardHeaders: true,
-  legacyHeaders: false
+  legacyHeaders: false,
 });
+
+const speedLimiter = slowDown({
+  windowMs: 15 * 60 * 1000,
+  delayAfter: 50,
+  delayMs: 500,
+  maxDelayMs: 20000,
+  skipSuccessfulRequests: true,
+  skip: (req) => isExempt(req),
+});
+
+// Backwards-compatible alias used by the old admin limiter name.
+const adminLimiter = adminUserLimiter;
+
+/**
+ * Reset all in-memory buckets and the settings cache. Intended for tests.
+ */
+function resetRateLimiters() {
+  for (const store of stores) {
+    if (typeof store.resetAll === "function") {
+      try {
+        store.resetAll();
+      } catch (_err) {
+        // ignore
+      }
+    }
+  }
+  invalidateRateLimitSettingsCache();
+}
 
 module.exports = {
   apiLimiter,
   authLimiter,
+  adminUserLimiter,
+  adminLimiter,
   passwordResetLimiter,
   orderLimiter,
   speedLimiter,
-  adminLimiter,
-  uploadLimiter
+  uploadLimiter,
+  getRateLimitSettings,
+  invalidateRateLimitSettingsCache,
+  resetRateLimiters,
 };
