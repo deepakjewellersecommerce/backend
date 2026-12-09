@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 
 const AUDIT_ACTIONS = {
+  // Legacy entity actions (pricing / catalog / RFID flows)
   CREATE: "CREATE",
   UPDATE: "UPDATE",
   DELETE: "DELETE",
@@ -10,7 +11,27 @@ const AUDIT_ACTIONS = {
   RFID_GENERATE: "RFID_GENERATE",
   RFID_DEACTIVATE: "RFID_DEACTIVATE",
   FREEZE: "FREEZE",
-  UNFREEZE: "UNFREEZE"
+  UNFREEZE: "UNFREEZE",
+  // Phase 0 — auth, RBAC, settings, inventory, hardware, KYC
+  AUTH_LOGIN: "AUTH_LOGIN",
+  AUTH_LOGOUT: "AUTH_LOGOUT",
+  ROLE_CREATE: "ROLE_CREATE",
+  ROLE_UPDATE: "ROLE_UPDATE",
+  ROLE_DELETE: "ROLE_DELETE",
+  ADMIN_CREATE: "ADMIN_CREATE",
+  ADMIN_UPDATE: "ADMIN_UPDATE",
+  ADMIN_DISABLE: "ADMIN_DISABLE",
+  ADMIN_ENABLE: "ADMIN_ENABLE",
+  ADMIN_PASSWORD_RESET: "ADMIN_PASSWORD_RESET",
+  SETTING_UPDATE: "SETTING_UPDATE",
+  MOVEMENT_POST: "MOVEMENT_POST",
+  APPROVAL_GRANT: "APPROVAL_GRANT",
+  APPROVAL_REJECT: "APPROVAL_REJECT",
+  AUDIT_LOCK: "AUDIT_LOCK",
+  AUDIT_UNLOCK: "AUDIT_UNLOCK",
+  HARDWARE_OVERRIDE: "HARDWARE_OVERRIDE",
+  KYC_ACCESS: "KYC_ACCESS",
+  KYC_PURGE: "KYC_PURGE",
 };
 
 const AUDIT_ENTITIES = {
@@ -29,15 +50,15 @@ const AUDIT_ENTITIES = {
 
 const auditLogSchema = new mongoose.Schema(
   {
+    // Legacy entity-audit shape (pricing / catalog / RFID callers). Optional:
+    // Phase 0 admin entries carry no catalog entity and use targetType/targetId.
     entityType: {
       type: String,
-      required: true,
       enum: Object.values(AUDIT_ENTITIES),
       index: true
     },
     entityId: {
       type: mongoose.Schema.Types.ObjectId,
-      required: true,
       index: true
     },
     action: {
@@ -57,7 +78,7 @@ const auditLogSchema = new mongoose.Schema(
     },
     summary: {
       type: String,
-      required: true
+      default: ""
     },
     changes: {
       before: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -66,6 +87,46 @@ const auditLogSchema = new mongoose.Schema(
     metadata: {
       type: mongoose.Schema.Types.Mixed,
       default: {}
+    },
+
+    // Phase 0 — admin/security audit shape
+    actor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null
+    },
+    actorEmail: {
+      type: String,
+      default: null
+    },
+    targetType: {
+      type: String,
+      default: null,
+      index: true
+    },
+    targetId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null
+    },
+    before: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
+    },
+    after: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null
+    },
+    reason: {
+      type: String,
+      default: null
+    },
+    ip: {
+      type: String,
+      default: null
+    },
+    userAgent: {
+      type: String,
+      default: null
     }
   },
   { timestamps: true }
@@ -73,7 +134,26 @@ const auditLogSchema = new mongoose.Schema(
 
 auditLogSchema.index({ entityType: 1, entityId: 1, createdAt: -1 });
 auditLogSchema.index({ actorId: 1, createdAt: -1 });
+auditLogSchema.index({ action: 1, createdAt: -1 });
+auditLogSchema.index({ actor: 1, createdAt: -1 });
+auditLogSchema.index({ targetType: 1, targetId: 1, createdAt: -1 });
 auditLogSchema.index({ createdAt: -1 });
+
+// Audit entries are write-once. Block in-place edits and deletes at the
+// schema level; a new entry must be recorded instead of rewriting history.
+auditLogSchema.pre("save", function (next) {
+  if (!this.isNew) {
+    return next(new Error("AuditLog entries are immutable."));
+  }
+  return next();
+});
+
+auditLogSchema.pre(
+  /^(update|updateOne|updateMany|delete|deleteOne|deleteMany|findOneAndUpdate|findOneAndDelete|findOneAndRemove|replaceOne)$/,
+  function (next) {
+    return next(new Error("AuditLog entries are immutable."));
+  }
+);
 
 const AuditLog = mongoose.model("AuditLog", auditLogSchema);
 

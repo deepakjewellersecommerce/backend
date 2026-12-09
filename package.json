@@ -4,7 +4,7 @@
   "description": "DJ - Jewellery E-commerce platform",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "vitest run",
     "start": "node local-server.js",
     "dev": "nodemon index.js",
     "backfill:blog-banner-status": "node scripts/backfill-blog-banner-status.js",
@@ -48,5 +48,10 @@
     "xlsx": "^0.18.5",
     "zod": "^3.22.4",
     "zod-validation-error": "^3.0.0"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.0.0",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
   }
 }

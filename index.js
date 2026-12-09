@@ -40,6 +40,11 @@ require("./models/loyalty-program.model");
 require("./models/user-loyalty.model");
 require("./models/inventory.model");
 
+// Phase 0 foundations (settings, audit trail, roles)
+require("./models/role.model");
+require("./models/system-setting.model");
+require("./models/audit-log.model");
+
 // Import multi-metal pricing models
 require("./models/metal-price.model");
 require("./models/metal-group.model");
@@ -90,6 +95,7 @@ const audit_log_routes = require("./routes/audit-log.routes");
 const pan_routes = require("./routes/pan.routes");
 
 const passport = require("./utility/passport");
+const { validateRoutePermissions } = require("./config/validate-route-permissions");
 
 // Handle unhandled rejections globally to avoid crashes
 process.on("unhandledRejection", (reason, promise) => {
@@ -264,6 +270,12 @@ app.get("/ready", async (req, res) => {
 app.all("/", (req, res) => {
   res.status(400).end();
 });
+
+// Boot validation: every declared route permission key must exist in the
+// catalog (FEATURE_PLAN.md §4.1). Unknown keys fail boot immediately;
+// legacy routes that declare no key are allowed (strictUnmapped: true in
+// tests opts them out).
+validateRoutePermissions(app);
 
 const ApiError = require("./utility/ApiError");
 

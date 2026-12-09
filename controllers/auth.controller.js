@@ -20,63 +20,6 @@ const JWT_SECRET_ADMIN = process.env.JWT_SECRET_ADMIN;
 const JWT_SECRET_USER = process.env.JWT_SECRET_USER;
 const { ensureFirebaseAdmin } = require("../services/firebase-admin");
 
-module.exports.adminSignup_post = catchAsync(async (req, res) => {
-  const { name, email, password } = req.body;
-
-  if (!name || !email || !password)
-    return errorRes(res, 400, "All fields are required.");
-
-  try {
-    const savedUser = await User.findOne({ email });
-    if (savedUser)
-      return errorRes(res, 400, "Use different email for admin account.");
-  } catch (err) {
-    console.log(err);
-  }
-
-  Admin.findOne({ email })
-    .then((savedAdmin) => {
-      if (savedAdmin) return errorRes(res, 400, "Admin already exist.");
-      else {
-        bcrypt.genSalt(10, (err, salt) => {
-          if (err)
-            return errorRes(
-              res,
-              400,
-              "Internal server error. Please try again."
-            );
-
-          bcrypt
-            .hash(password, salt)
-            .then((hashedPass) => {
-              const admin = new Admin({
-                name,
-                email,
-                password: hashedPass,
-              });
-              admin
-                .save()
-                .then((admin) => {
-                  const { _id, name, email } = admin;
-                  const token = jwt.sign(
-                    { _id, role: "admin" },
-                    JWT_SECRET_ADMIN
-                  );
-
-                  return successRes(res, {
-                    admin: { _id, name, email, token },
-                    message: "Admin added successfully.",
-                  });
-                })
-                .catch((err) => internalServerError(res, err));
-            })
-            .catch((err) => internalServerError(res, err));
-        });
-      }
-    })
-    .catch((err) => internalServerError(res, err));
-});
-
 module.exports.adminSignin_post = async (req, res) => {
   const { email, password } = req.body;
 
@@ -86,19 +29,32 @@ module.exports.adminSignin_post = async (req, res) => {
   Admin.findOne({ email })
     .then((savedAdmin) => {
       if (!savedAdmin) return errorRes(res, 400, "Invalid login credentials.");
+      if (!savedAdmin.isActive)
+        return errorRes(res, 403, "Account is disabled.");
       bcrypt
         .compare(password, savedAdmin.password)
         .then((doMatch) => {
           if (!doMatch) return errorRes(res, 400, "Invalid login credentials.");
           const { _id, name, email } = savedAdmin;
-          const token = jwt.sign({ _id, role: "admin" }, JWT_SECRET_ADMIN);
+          const token = jwt.sign(
+            { _id, role: "admin", tokenVersion: savedAdmin.tokenVersion },
+            JWT_SECRET_ADMIN,
+            { expiresIn: process.env.ADMIN_JWT_EXPIRES_IN || "12h" }
+          );
 
           res.cookie("admin_token", token, {
             sameSite: "none",
             httpOnly: true,
             secure: true,
-            maxAge: 1000 * 60 * 60 * 24,
+            maxAge: 1000 * 60 * 60 * 12,
           });
+
+          Admin.updateOne(
+            { _id },
+            { $set: { lastLoginAt: new Date() } }
+          ).catch((err) =>
+            console.error("[admin signin] lastLoginAt update failed:", err.message)
+          );
 
           return successRes(res, {
             admin: { _id, name, email, token },
@@ -489,6 +445,49 @@ module.exports.getConstantData = catchAsync(async (req, res) => {
     constants,
   });
 });
+
+// Sanitized current-admin profile with effective permissions.
+// `req.admin` is populated (including `role`) by requireAdminLogin.
+module.exports.getAdminMe = (req, res) => {
+  const admin = req.admin;
+  if (!admin) return errorRes(res, 401, "Unauthorized access.");
+
+  const isSuperAdmin = admin.isSuperAdmin === true;
+  const role = admin.role;
+  const roleActive = Boolean(role) && role.isActive !== false;
+
+  const permissions = isSuperAdmin
+    ? [{ key: "*", scope: "ALL" }]
+    : roleActive
+    ? (role.permissions || []).map(({ key, scope }) => ({
+        key,
+        scope: scope || undefined,
+      }))
+    : [];
+
+  return successRes(res, {
+    admin: {
+      _id: admin._id,
+      name: admin.name,
+      email: admin.email,
+      isActive: admin.isActive,
+      lastLoginAt: admin.lastLoginAt || null,
+      totpEnabled: Boolean(admin.totp && admin.totp.enabled),
+      createdAt: admin.createdAt,
+    },
+    isSuperAdmin,
+    role: role
+      ? {
+          _id: role._id,
+          name: role.name,
+          requireTotp: Boolean(role.requireTotp),
+          zoneAccessMode: role.zoneAccessMode,
+          isActive: role.isActive !== false,
+        }
+      : null,
+    permissions,
+  });
+};
 
 exports.getAdminData = (req, res) => {
   const userData = {
