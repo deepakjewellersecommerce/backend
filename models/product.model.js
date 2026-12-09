@@ -223,6 +223,24 @@ const productSchema = new mongoose.Schema(
       type: String // "G22-F-N-T-SI"
     },
 
+    // Q13 home box — the catalogue origin box, `BOX{homeBoxNumber}`. The
+    // current location always comes from StockBalance / RfidTag.currentNode.
+    homeBox: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "InventoryNode",
+      default: null
+    },
+    homeBoxNumber: {
+      type: Number,
+      default: null
+    },
+    homeBoxCode: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: null
+    },
+
     // Metal Type (auto-filled from Material)
     metalType: {
       type: String,
@@ -360,6 +378,8 @@ productSchema.index({ isActive: 1 });
 productSchema.index({ isFeatured: 1 });
 productSchema.index({ calculatedPrice: 1 });
 productSchema.index({ categoryHierarchyPath: 1 });
+productSchema.index({ homeBox: 1 });
+productSchema.index({ homeBoxNumber: 1 });
 // Compound indexes for common query patterns
 productSchema.index({ isActive: 1, metalType: 1, pricingMode: 1 });
 productSchema.index({ categoryId: 1, isActive: 1 });
