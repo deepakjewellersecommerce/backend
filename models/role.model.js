@@ -31,7 +31,7 @@ const roleSchema = new mongoose.Schema(
     zoneAccessMode: {
       type: String,
       enum: ["ALL", "GRANTED"],
-      default: "ALL",
+      default: "GRANTED",
     },
     zoneGrants: [
       {
@@ -55,6 +55,16 @@ const roleSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
     },
   },
   { timestamps: true }

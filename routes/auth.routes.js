@@ -7,9 +7,50 @@ const {
 } = require("../middlewares/requireLogin");
 const passport = require("passport");
 const googleUser_Controller = require("../utility/google");
+const { authLimiter } = require("../middlewares/rateLimiter");
 
-router.post("/admin/signin", auth_controller.adminSignin_post);
+// --- Admin auth (both historical /admin and phase-plan /api/admin aliases) ---
+router.post("/admin/signin", authLimiter, auth_controller.adminSignin_post);
+router.post(
+  "/api/admin/signin",
+  authLimiter,
+  auth_controller.adminSignin_post
+);
+router.post(
+  "/api/admin/auth/totp/verify",
+  authLimiter,
+  auth_controller.adminTotpVerify_post
+);
+
 router.get("/admin/me", requireAdminLogin, auth_controller.getAdminMe);
+router.get("/api/admin/me", requireAdminLogin, auth_controller.getAdminMe);
+
+router.post(
+  "/api/admin/me/totp/setup",
+  requireAdminLogin,
+  auth_controller.adminTotpSetup_post
+);
+router.post(
+  "/api/admin/me/totp/verify",
+  requireAdminLogin,
+  auth_controller.adminTotpEnable_post
+);
+router.post(
+  "/api/admin/me/totp/disable",
+  requireAdminLogin,
+  auth_controller.adminTotpDisable_post
+);
+router.post(
+  "/api/admin/me/change-password",
+  requireAdminLogin,
+  auth_controller.adminChangePassword_post
+);
+router.post(
+  "/api/admin/me/logout-all",
+  requireAdminLogin,
+  auth_controller.adminLogoutAll_post
+);
+
 router.post("/user/signup", auth_controller.userSignup_post);
 router.post("/user/signin", auth_controller.userSignin_post);
 router.post("/user/firebase-login", auth_controller.firebaseLogin_post);

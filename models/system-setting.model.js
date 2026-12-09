@@ -52,10 +52,20 @@ const DEFAULT_SETTINGS = {
   "audit.sealedSamplePercent": 0,
   "hardware.scaleMandatory": true,
   "lifecycle.enabled": false,
+  // Phase 0 legacy keys (kept for compatibility).
   "rateLimit.perIpPerMin": 30,
   "rateLimit.perAdminPerMin": 120,
+  // Phase 1 contract keys (FEATURE_PLAN.md §2.1 A4 / Q15).
+  "security.rateLimit.enabled": true,
+  "security.rateLimit.perIpPerMinute": 30,
+  "security.rateLimit.perUserPerMinute": 120,
+  "security.rateLimit.authPer15Minutes": 5,
   "session.idleMinutes": 15,
   "session.absoluteHours": 12,
+  // Company profile (Phase 1 settings endpoints).
+  "company.legalName": "",
+  "company.gstin": "",
+  "company.address": "",
 };
 
 const SystemSetting = mongoose.model("SystemSetting", systemSettingSchema);

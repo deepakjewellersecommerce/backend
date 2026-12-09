@@ -1,8 +1,18 @@
 const mongoose = require("mongoose");
-const Admin = mongoose.model("Admin");
-const User = mongoose.model("User");
 const jwt = require("jsonwebtoken");
 const { errorRes } = require("../utility");
+const { buildAccess, assertZone } = require("../services/access.service");
+const {
+  AdminSession,
+  evaluateSession,
+  touchSession,
+  revokeSession,
+} = require("../services/admin-session.service");
+const { getSetting } = require("../models/system-setting.model");
+const { adminUserLimiter } = require("./rateLimiter");
+
+const Admin = mongoose.model("Admin");
+const User = mongoose.model("User");
 const JWT_SECRET_ADMIN = process.env.JWT_SECRET_ADMIN;
 const JWT_SECRET_USER = process.env.JWT_SECRET_USER;
 
@@ -17,33 +27,92 @@ const getAdminToken = (req) => {
   return null;
 };
 
-module.exports.requireAdminLogin = (req, res, next) => {
+async function resolveSession(payload, admin) {
+  if (!payload.sid) {
+    // Legacy (phase 0) tokens carry no server-side session. Keep them working
+    // so existing clients are not forced to re-authenticate during rollout.
+    return { ok: true, session: null };
+  }
+
+  const session = await AdminSession.findOne({ sid: payload.sid });
+  const idleMinutes = Number(await getSetting("session.idleMinutes", 15));
+
+  const evaluation = evaluateSession(session, admin, {
+    idleMinutes: Number.isFinite(idleMinutes) ? idleMinutes : 15,
+  });
+
+  if (!evaluation.ok) {
+    if (session && (evaluation.reason === "idle" || evaluation.reason === "absolute")) {
+      await revokeSession(payload.sid).catch(() => {});
+    }
+    return { ok: false, reason: evaluation.reason, session };
+  }
+
+  await touchSession(session);
+  return { ok: true, session };
+}
+
+module.exports.requireAdminLogin = async (req, res, next) => {
   const token = getAdminToken(req);
 
   if (!token) return errorRes(res, 401, "Unauthorized access.");
 
-  jwt.verify(token, JWT_SECRET_ADMIN, (err, payload) => {
-    if (err) return errorRes(res, 401, "Unauthorized access.");
+  let payload;
+  try {
+    payload = jwt.verify(token, JWT_SECRET_ADMIN);
+  } catch (err) {
+    return errorRes(res, 401, "Unauthorized access.");
+  }
 
-    Admin.findById(payload._id)
+  // Purpose-scoped MFA tokens must never authenticate a normal request.
+  if (payload.purpose && payload.purpose !== "admin") {
+    return errorRes(res, 401, "Unauthorized access.");
+  }
+
+  try {
+    const admin = await Admin.findById(payload._id)
       .select("-password -__v")
       .populate({
         path: "role",
-        select: "name permissions requireTotp zoneAccessMode zoneGrants isActive",
-      })
-      .then((admin) => {
-        // A deleted admin, a disabled account, or a stale token must never pass.
-        if (!admin) return errorRes(res, 401, "Unauthorized access.");
-        if (!admin.isActive) return errorRes(res, 401, "Account is disabled.");
-        if (payload.tokenVersion !== admin.tokenVersion) {
-          return errorRes(res, 401, "Session expired. Please sign in again.");
-        }
+        select:
+          "name permissions requireTotp zoneAccessMode zoneGrants isActive",
+      });
 
-        req.admin = admin;
-        next();
-      })
-      .catch((err) => errorRes(res, 500, "Authorization error."));
-  });
+    // A deleted admin, a disabled account, or a stale token must never pass.
+    if (!admin) return errorRes(res, 401, "Unauthorized access.");
+    if (Admin.isDisabled(admin)) {
+      return errorRes(res, 401, "Account is disabled.");
+    }
+    if (payload.tokenVersion !== admin.tokenVersion) {
+      return errorRes(res, 401, "Session expired. Please sign in again.");
+    }
+
+    const sessionResult = await resolveSession(payload, admin);
+    if (!sessionResult.ok) {
+      return errorRes(res, 401, "Session expired. Please sign in again.");
+    }
+
+    req.admin = admin;
+    req.adminSession = sessionResult.session || null;
+    req.role = admin.role || null;
+    req.permissions = new Set(
+      admin.isSuperAdmin === true
+        ? ["*"]
+        : Array.isArray(admin.role && admin.role.permissions) &&
+          admin.role.isActive !== false
+        ? admin.role.permissions.map((permission) => permission.key)
+        : []
+    );
+
+    req.access = await buildAccess(admin, admin.role || null);
+    req.assertZone = (nodeId, level) => assertZone(req, nodeId, level);
+
+    // Per-admin budget (keyed by admin id with an IP fallback).
+    return adminUserLimiter(req, res, next);
+  } catch (err) {
+    console.error("[requireAdminLogin]", err.message);
+    return errorRes(res, 500, "Authorization error.");
+  }
 };
 
 module.exports.requireSuperAdmin = (req, res, next) => {
@@ -95,11 +164,11 @@ module.exports.addUser = (req, res, next) => {
   const usertoken = req.cookies.user_token;
 
   jwt.verify(token, JWT_SECRET_ADMIN, (err, payload) => {
-    if (!req.user) req.user = payload;
+    if (!err && payload && !req.user) req.user = payload;
   });
 
   jwt.verify(usertoken, JWT_SECRET_USER, (err, payload) => {
-    if (!req.user) req.user = payload;
+    if (!err && payload && !req.user) req.user = payload;
     next();
   });
 };
@@ -112,6 +181,7 @@ module.exports.requireUserLogin = (req, res, next) => {
     User.findById(_id)
       .select("-password -__v")
       .then((userData) => {
+        if (!userData) return errorRes(res, 401, "Unauthorized access.");
         req.user = userData;
         next();
       })

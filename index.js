@@ -45,6 +45,10 @@ require("./models/role.model");
 require("./models/system-setting.model");
 require("./models/audit-log.model");
 
+// Phase 1 foundations (sessions, warehouse nodes for zone grants)
+require("./models/admin-session.model");
+require("./models/inventory-node.model");
+
 // Import multi-metal pricing models
 require("./models/metal-price.model");
 require("./models/metal-group.model");
@@ -93,6 +97,11 @@ const dashboard_analytics_routes = require("./routes/dashboard-analytics.routes"
 const rfid_tag_routes = require("./routes/rfid-tag.routes");
 const audit_log_routes = require("./routes/audit-log.routes");
 const pan_routes = require("./routes/pan.routes");
+
+// Phase 1 — RBAC roles, employee CRUD, settings
+const role_routes = require("./routes/role.routes");
+const employee_routes = require("./routes/employee.routes");
+const settings_routes = require("./routes/settings.routes");
 
 const passport = require("./utility/passport");
 const { validateRoutePermissions } = require("./config/validate-route-permissions");
@@ -223,6 +232,11 @@ app.use(dashboard_analytics_routes);
 app.use(rfid_tag_routes);
 app.use(audit_log_routes);
 app.use(pan_routes);
+
+// Phase 1 routes
+app.use(role_routes);
+app.use(employee_routes);
+app.use(settings_routes);
 
 // Use product sequence routes (for SKU generation)
 const product_sequence_routes = require("./routes/product-sequence.routes");
