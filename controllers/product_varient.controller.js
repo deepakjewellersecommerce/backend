@@ -68,6 +68,32 @@ module.exports.addProductVariation = catchAsync(async (req, res, next) => {
     }
   }
 
+  // Q13 — inherit the home box from the product (or an explicit boxNumber)
+  // and post an INITIAL_PLACEMENT movement for any initial stock.
+  try {
+    const { Product } = require("../models/product.model");
+    const product = await Product.findById(variant.productId);
+    const boxNumber =
+      req.body.boxNumber !== undefined && req.body.boxNumber !== null
+        ? req.body.boxNumber
+        : product && product.homeBoxNumber;
+    if (product && boxNumber) {
+      const warehouseService = require("../services/warehouse.service");
+      await warehouseService.assignVariantHomeBox({
+        product,
+        variant,
+        boxNumber,
+        quantity: Number(variant.stock) || 0,
+        actorId: req.admin ? req.admin._id : req.user ? req.user._id : null,
+      });
+    }
+  } catch (placementError) {
+    console.error(
+      "Variant initial placement failed (non-blocking):",
+      placementError.message
+    );
+  }
+
   res.status(201).json({
     status: "success",
     data: {
