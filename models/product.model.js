@@ -241,6 +241,19 @@ const productSchema = new mongoose.Schema(
       default: null
     },
 
+    // Phase 3 — mandatory scale provenance (FEATURE_PLAN.md Delta 4).
+    // Every weight-bearing write carries the signed WeightCapture it came
+    // from; `weightSource` is "SCALE" or "MANUAL_OVERRIDE" (break-glass).
+    weightCaptureId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WeightCapture",
+      default: null
+    },
+    weightSource: {
+      type: String,
+      default: null
+    },
+
     // Metal Type (auto-filled from Material)
     metalType: {
       type: String,

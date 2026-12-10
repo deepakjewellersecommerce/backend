@@ -56,6 +56,11 @@ module.exports.addProductVariation = catchAsync(async (req, res, next) => {
     req.body.imageUrls = uploadedUrls;
   }
 
+  if (["grossWeight", "netWeight"].some((field) => req.body[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: req.body.weightCaptureId, operatorId: req.admin?._id, entityType: "ProductVariant" });
+    req.body.weightCaptureId = capture?._id || null;
+    req.body.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
   const variant = await productVariation.create(req.body);
 
   // Calculate price for dynamic pricing variants
@@ -131,6 +136,11 @@ module.exports.updateProductVariation = catchAsync(async (req, res, next) => {
     req.body.imageUrls = [...existing, ...uploadedUrls];
   }
 
+  if (["grossWeight", "netWeight"].some((field) => req.body[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: req.body.weightCaptureId, operatorId: req.admin?._id, entityType: "ProductVariant", entityId: req.params.id });
+    req.body.weightCaptureId = capture?._id || null;
+    req.body.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
   const variant = await productVariation
     .findByIdAndUpdate(req.params.id, req.body, {
       new: true,

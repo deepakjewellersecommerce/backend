@@ -153,6 +153,11 @@ module.exports.postReceipt = catchAsync(async (req, res) => {
   const payload = movementPayload(req, { type: MOVEMENT_TYPES.RECEIPT });
   if (!payload.to) throw new ApiError(400, "DESTINATION_REQUIRED");
   if (!payload.product) throw new ApiError(400, "PRODUCT_REQUIRED");
+  if (payload.weightCaptureId || payload.unitNetWeight !== undefined || payload.unitGrossWeight !== undefined) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: payload.weightCaptureId, operatorId: req.admin?._id, entityType: "StockMovement" });
+    payload.weightCaptureId = capture?._id || null;
+    payload.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
 
   const movement = await stockMovementService.postMovement(payload);
   res.status(201);
@@ -187,12 +192,18 @@ module.exports.postAdjustment = catchAsync(async (req, res) => {
     else to = node;
   }
 
-  const movement = await stockMovementService.postMovement({
+  const payload = {
     ...movementPayload(req, { type: MOVEMENT_TYPES.ADJUSTMENT }),
     quantity,
     from,
     to,
-  });
+  };
+  if (payload.weightCaptureId || payload.unitNetWeight !== undefined || payload.unitGrossWeight !== undefined) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: payload.weightCaptureId, operatorId: req.admin?._id, entityType: "StockMovement" });
+    payload.weightCaptureId = capture?._id || null;
+    payload.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
+  const movement = await stockMovementService.postMovement(payload);
 
   res.status(201);
   successRes(res, { movement });

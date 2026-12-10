@@ -150,6 +150,13 @@ const productVariantSchema = new mongoose.Schema(
     },
     homeBoxNumber: { type: Number, default: null },
     homeBoxCode: { type: String, uppercase: true, trim: true, default: null },
+    // Phase 3 — mandatory scale provenance (FEATURE_PLAN.md Delta 4).
+    weightCaptureId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WeightCapture",
+      default: null,
+    },
+    weightSource: { type: String, default: null },
     // Dynamic pricing fields
     pricingMode: {
       type: String,
