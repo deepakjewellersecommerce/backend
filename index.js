@@ -57,6 +57,10 @@ require("./models/audit-log.model");
 require("./models/admin-session.model");
 require("./models/inventory-node.model");
 
+// Phase 4 models (hot-swap policy & event audit)
+require("./models/hot-swap-policy.model");
+require("./models/hot-swap-event.model");
+
 // Import multi-metal pricing models
 require("./models/metal-price.model");
 require("./models/metal-group.model");
@@ -112,6 +116,10 @@ const role_routes = require("./routes/role.routes");
 const employee_routes = require("./routes/employee.routes");
 const settings_routes = require("./routes/settings.routes");
 const hardware_routes = require("./routes/hardware.routes");
+
+// Phase 4 — Pricing configurator & hot-swap
+const pricing_configurator_routes = require("./routes/pricing-configurator.routes");
+const hot_swap_routes = require("./routes/hot-swap.routes");
 
 const passport = require("./utility/passport");
 const { validateRoutePermissions } = require("./config/validate-route-permissions");
@@ -249,6 +257,10 @@ app.use(role_routes);
 app.use(employee_routes);
 app.use(settings_routes);
 app.use(hardware_routes);
+
+// Phase 4 — pricing configurator & hot-swap routes
+app.use(pricing_configurator_routes);
+app.use(hot_swap_routes);
 
 // Use product sequence routes (for SKU generation)
 const product_sequence_routes = require("./routes/product-sequence.routes");
