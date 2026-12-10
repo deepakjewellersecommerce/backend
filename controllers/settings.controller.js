@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 const Role = require("../models/role.model");
-const InventoryNode = require("../models/inventory-node.model");
+const { InventoryNode } = require("../models/inventory-node.model");
 const Admin = require("../models/admin.model");
 const { SystemSetting, getSetting } = require("../models/system-setting.model");
 const { recordAudit } = require("../services/audit-log.service");

@@ -1,4 +1,4 @@
-const InventoryNode = require("../models/inventory-node.model");
+const { InventoryNode } = require("../models/inventory-node.model");
 const { PERMISSION_CATALOG } = require("../config/permissions");
 
 const CATALOG_BY_KEY = new Map(PERMISSION_CATALOG.map((entry) => [entry.key, entry]));
