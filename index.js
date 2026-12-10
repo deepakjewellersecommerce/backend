@@ -74,6 +74,11 @@ require("./models/document-sequence.model");
 require("./models/lifecycle-config.model");
 require("./models/lifecycle-event.model");
 
+// Phase 7 — GST invoices, templates and provider submissions
+require("./models/tax-invoice.model");
+require("./models/invoice-template.model");
+require("./models/einvoice-submission.model");
+
 // Import multi-metal pricing models
 require("./models/metal-price.model");
 require("./models/metal-group.model");
@@ -136,6 +141,7 @@ const pricing_configurator_routes = require("./routes/pricing-configurator.route
 const hot_swap_routes = require("./routes/hot-swap.routes");
 const gatepass_routes = require("./routes/gatepass.routes");
 const lifecycle_routes = require("./routes/lifecycle.routes");
+const tax_invoice_routes = require("./routes/tax-invoice.routes");
 
 const passport = require("./utility/passport");
 const { validateRoutePermissions } = require("./config/validate-route-permissions");
@@ -280,6 +286,7 @@ app.use(pricing_configurator_routes);
 app.use(hot_swap_routes);
 app.use(gatepass_routes);
 app.use(lifecycle_routes);
+app.use(tax_invoice_routes);
 app.post("/api/internal/cron/gatepass-sla", async (req, res, next) => {
   if (!process.env.INTERNAL_CRON_SECRET || req.get("x-cron-secret") !== process.env.INTERNAL_CRON_SECRET) return res.status(401).json({ success: false, message: "UNAUTHORIZED" });
   try { res.json({ success: true, ...(await require("./jobs/gatepass-sla").run()) }); } catch (error) { next(error); }
