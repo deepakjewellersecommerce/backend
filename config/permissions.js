@@ -156,6 +156,8 @@ const PERMISSION_CATALOG = [
     "Close a completed gate pass.", { locationBased: true }),
   perm("gatepass", "Gate Passes (RGP/NRGP)", "configure_sla", "Configure SLA",
     "Maintain gate-pass policies, SLA, and escalation recipients.", { locationBased: true }),
+  perm("lifecycle", "Item Lifecycle", "view", "View lifecycle events", "Browse lifecycle configuration and event history."),
+  perm("lifecycle", "Item Lifecycle", "manage", "Manage lifecycle", "Configure and publish item lifecycle transitions."),
 
   // --- Hardware & devices ---
   perm("hardware", "Hardware & Devices", "view", "View hardware",

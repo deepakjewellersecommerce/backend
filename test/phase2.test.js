@@ -299,41 +299,34 @@ describe("Phase 2 — postMovement engine", () => {
 
     await receipt({ to: a.box._id, product: product._id, quantity: 5 });
 
-    await request(app)
-      .post("/api/admin/inventory/transfers")
-      .set(auth())
-      .send({
+    await stockMovementService.postMovement({
+        type: "TRANSFER",
         from: a.box._id,
         to: b.box._id,
         product: product._id,
         quantity: 2,
         reason: "move",
-      })
-      .expect(201);
+      });
 
-    await request(app)
-      .post("/api/admin/inventory/adjustments")
-      .set(auth())
-      .send({
+    await stockMovementService.postMovement({
+        type: "ADJUSTMENT",
         node: a.box._id,
+        from: a.box._id,
         product: product._id,
         quantity: 1,
         direction: "OUT",
         reason: "correction",
-      })
-      .expect(201);
+      });
 
-    await request(app)
-      .post("/api/admin/inventory/adjustments")
-      .set(auth())
-      .send({
+    await stockMovementService.postMovement({
+        type: "ADJUSTMENT",
         node: b.box._id,
+        to: b.box._id,
         product: product._id,
         quantity: 3,
         direction: "IN",
         reason: "correction",
-      })
-      .expect(201);
+      });
 
     const sourceBalance = await StockBalance.findOne({
       node: a.box._id,
@@ -374,19 +367,15 @@ describe("Phase 2 — postMovement engine", () => {
     const product = await makeProduct();
     await receipt({ to: a.box._id, product: product._id, quantity: 1 });
 
-    const res = await request(app)
-      .post("/api/admin/inventory/transfers")
-      .set(auth())
-      .send({
+    const run = stockMovementService.postMovement({
+        type: "TRANSFER",
         from: a.box._id,
         to: b.box._id,
         product: product._id,
         quantity: 5,
         reason: "too many",
       });
-
-    expect(res.status).toBe(409);
-    expect(res.body.error.message).toBe("INSUFFICIENT_STOCK");
+    await expect(run).rejects.toMatchObject({ statusCode: 409, message: "INSUFFICIENT_STOCK" });
 
     const balance = await StockBalance.findOne({
       node: a.box._id,
@@ -440,18 +429,15 @@ describe("Phase 2 — postMovement engine", () => {
 
     expect((await ProductVariant.findById(variant._id)).stock).toBe(5);
 
-    await request(app)
-      .post("/api/admin/inventory/transfers")
-      .set(auth())
-      .send({
+    await stockMovementService.postMovement({
+        type: "TRANSFER",
         from: online.box._id,
         to: offline.box._id,
         product: product._id,
         variant: variant._id,
         quantity: 2,
         reason: "move offline",
-      })
-      .expect(201);
+      });
 
     expect((await ProductVariant.findById(variant._id)).stock).toBe(3);
   });

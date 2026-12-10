@@ -1,0 +1,1 @@
+const mongoose=require('mongoose');const schema=new mongoose.Schema({key:{type:String,unique:true,required:true},nextNumber:{type:Number,default:0}});module.exports=mongoose.models.DocumentSequence||mongoose.model('DocumentSequence',schema);

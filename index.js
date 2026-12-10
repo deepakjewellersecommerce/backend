@@ -61,6 +61,16 @@ require("./models/inventory-node.model");
 require("./models/hot-swap-policy.model");
 require("./models/hot-swap-event.model");
 
+// Phase 5 — approvals, gate passes, lifecycle
+require("./models/otp-challenge.model");
+require("./models/approval-request.model");
+require("./models/gate-pass-policy.model");
+require("./models/gate-pass.model");
+require("./models/gate-pass-escalation.model");
+require("./models/document-sequence.model");
+require("./models/lifecycle-config.model");
+require("./models/lifecycle-event.model");
+
 // Import multi-metal pricing models
 require("./models/metal-price.model");
 require("./models/metal-group.model");
@@ -120,6 +130,8 @@ const hardware_routes = require("./routes/hardware.routes");
 // Phase 4 — Pricing configurator & hot-swap
 const pricing_configurator_routes = require("./routes/pricing-configurator.routes");
 const hot_swap_routes = require("./routes/hot-swap.routes");
+const gatepass_routes = require("./routes/gatepass.routes");
+const lifecycle_routes = require("./routes/lifecycle.routes");
 
 const passport = require("./utility/passport");
 const { validateRoutePermissions } = require("./config/validate-route-permissions");
@@ -261,6 +273,12 @@ app.use(hardware_routes);
 // Phase 4 — pricing configurator & hot-swap routes
 app.use(pricing_configurator_routes);
 app.use(hot_swap_routes);
+app.use(gatepass_routes);
+app.use(lifecycle_routes);
+app.post("/api/internal/cron/gatepass-sla", async (req, res, next) => {
+  if (!process.env.INTERNAL_CRON_SECRET || req.get("x-cron-secret") !== process.env.INTERNAL_CRON_SECRET) return res.status(401).json({ success: false, message: "UNAUTHORIZED" });
+  try { res.json({ success: true, ...(await require("./jobs/gatepass-sla").run()) }); } catch (error) { next(error); }
+});
 
 // Use product sequence routes (for SKU generation)
 const product_sequence_routes = require("./routes/product-sequence.routes");

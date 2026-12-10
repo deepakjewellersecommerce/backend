@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const inventoryController = require("../controllers/inventory.controller");
 const { requireAdmin, requireSuperAdmin } = require("../middlewares/requireLogin");
+const approvalController = require("../controllers/approval.controller");
 
 // Stock balances & movement ledger (FEATURE_PLAN.md §4.3.2)
 router.get(
@@ -39,6 +40,12 @@ router.post(
   requireAdmin("inventory.adjust"),
   inventoryController.postAdjustment
 );
+
+router.post("/api/admin/inventory/transfers/:id/authorize", requireAdmin("inventory.authorize"), approvalController.authorize);
+router.post("/api/admin/inventory/transfers/:id/receive", requireAdmin("inventory.receive_transfer"), approvalController.receive);
+router.post("/api/admin/inventory/transfers/:id/cancel", requireAdmin("inventory.transfer"), approvalController.cancel);
+router.post("/api/admin/inventory/adjustments/:id/authorize", requireAdmin("inventory.authorize"), approvalController.authorize);
+router.post("/api/admin/inventory/adjustments/:id/confirm", requireAdmin("inventory.receive_transfer"), approvalController.receive);
 
 router.post(
   "/api/admin/inventory/sales",
