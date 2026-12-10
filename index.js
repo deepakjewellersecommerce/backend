@@ -77,6 +77,11 @@ require("./models/pouch-weighment.model");
 require("./models/audit-cycle.model");
 require("./models/box-audit.model");
 
+// Phase 7 — GST invoices, templates and provider submissions
+require("./models/tax-invoice.model");
+require("./models/invoice-template.model");
+require("./models/einvoice-submission.model");
+
 // Import multi-metal pricing models
 require("./models/metal-price.model");
 require("./models/metal-group.model");
@@ -141,6 +146,7 @@ const gatepass_routes = require("./routes/gatepass.routes");
 const lifecycle_routes = require("./routes/lifecycle.routes");
 const pouch_routes = require("./routes/pouch.routes");
 const audit_cycle_routes = require("./routes/audit-cycle.routes");
+const tax_invoice_routes = require("./routes/tax-invoice.routes");
 
 const passport = require("./utility/passport");
 const { validateRoutePermissions } = require("./config/validate-route-permissions");
@@ -291,6 +297,7 @@ app.use(audit_cycle_routes);
 // Daily audit cycle creation is safe in production; physical scan evidence is
 // submitted by the authenticated audit scanner workflow.
 if (process.env.NODE_ENV !== "test") require("./jobs/daily-audit").scheduleDailyAudit();
+app.use(tax_invoice_routes);
 app.post("/api/internal/cron/gatepass-sla", async (req, res, next) => {
   if (!process.env.INTERNAL_CRON_SECRET || req.get("x-cron-secret") !== process.env.INTERNAL_CRON_SECRET) return res.status(401).json({ success: false, message: "UNAUTHORIZED" });
   try { res.json({ success: true, ...(await require("./jobs/gatepass-sla").run()) }); } catch (error) { next(error); }
