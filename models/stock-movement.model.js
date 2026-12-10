@@ -61,6 +61,8 @@ const stockMovementSchema = new mongoose.Schema(
     approvalId: { type: mongoose.Schema.Types.ObjectId, default: null },
     reverses: { type: mongoose.Schema.Types.ObjectId, ref: "StockMovement", default: null, index: true },
     weightCaptureId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    // Phase 3 — "SCALE" | "MANUAL_OVERRIDE" when a capture was consumed.
+    weightSource: { type: String, default: null },
     hashPrev: { type: String, default: null },
     hash: { type: String, default: null, index: true },
   },

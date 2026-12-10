@@ -306,6 +306,7 @@ async function postMovementInSession(payload, session) {
         approvalId: payload.approvalId || null,
         reverses: payload.reverses || null,
         weightCaptureId: payload.weightCaptureId || null,
+        weightSource: payload.weightSource || null,
         hashPrev,
         hash,
       },

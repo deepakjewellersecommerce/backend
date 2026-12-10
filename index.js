@@ -44,6 +44,9 @@ require("./models/inventory.model");
 require("./models/inventory-node.model");
 require("./models/stock-balance.model");
 require("./models/stock-movement.model");
+require("./models/hardware-device.model");
+require("./models/weight-capture.model");
+require("./models/device-test-run.model");
 
 // Phase 0 foundations (settings, audit trail, roles)
 require("./models/role.model");
@@ -108,6 +111,7 @@ const pan_routes = require("./routes/pan.routes");
 const role_routes = require("./routes/role.routes");
 const employee_routes = require("./routes/employee.routes");
 const settings_routes = require("./routes/settings.routes");
+const hardware_routes = require("./routes/hardware.routes");
 
 const passport = require("./utility/passport");
 const { validateRoutePermissions } = require("./config/validate-route-permissions");
@@ -244,6 +248,7 @@ app.use(pan_routes);
 app.use(role_routes);
 app.use(employee_routes);
 app.use(settings_routes);
+app.use(hardware_routes);
 
 // Use product sequence routes (for SKU generation)
 const product_sequence_routes = require("./routes/product-sequence.routes");

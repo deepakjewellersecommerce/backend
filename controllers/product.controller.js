@@ -130,6 +130,11 @@ module.exports.addProduct_post = catchAsync(async (req, res) => {
       : [];
   }
 
+  if (["grossWeight", "netWeight"].some((field) => productData[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: productData.weightCaptureId, operatorId: req.admin?._id, entityType: "Product", entityId: undefined });
+    productData.weightCaptureId = capture?._id || null;
+    productData.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
   const product = new Product(productData);
 
   try {
@@ -374,11 +379,17 @@ module.exports.editProduct_post = catchAsync(async (req, res) => {
 
   const product = await Product.findById(productId);
   if (!product) return errorRes(res, 400, "Product not found.");
+  if (["grossWeight", "netWeight"].some((field) => productData[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: productData.weightCaptureId, operatorId: req.admin?._id, entityType: "Product", entityId: product._id });
+    productData.weightCaptureId = capture?._id || null;
+    productData.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
 
   // Only allow updating safe fields — never overwrite identity/hierarchy fields
   const allowedEditFields = [
     'productTitle', 'productSlug', 'productDescription', 'careHandling',
     'grossWeight', 'netWeight',
+    'weightCaptureId', 'weightSource',
     'pricingMode', 'staticPrice', 'salePrice',
     'isActive', 'isFeatured',
     'productImageUrl', 'seoTitle', 'seoDescription',
