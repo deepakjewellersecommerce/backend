@@ -1,0 +1,12 @@
+const r=require("express").Router(),c=require("../controllers/audit-cycle.controller"),{requireAdmin}=require("../middlewares/requireLogin");
+r.get("/api/admin/audits/cycles",requireAdmin("inventory.audit_run"),c.list);
+r.post("/api/admin/audits/cycles",requireAdmin("inventory.audit_run"),c.create);
+r.get("/api/admin/audits/cycles/:id",requireAdmin("inventory.audit_run"),c.get);
+r.post("/api/admin/audits/cycles/:id/scan",requireAdmin("inventory.audit_run"),c.scan);
+r.post("/api/admin/audits/boxes/:boxId/lock",requireAdmin("inventory.audit_configure"),c.lock);
+r.post("/api/admin/audits/boxes/:boxId/unlock",requireAdmin("inventory.audit_configure"),c.unlock);
+r.post("/api/admin/audits/boxes/:boxId/resolve",requireAdmin("inventory.audit_configure"),c.resolve);
+r.get("/api/admin/audits/cycles/:id/pdf",requireAdmin("inventory.audit_run"),c.pdf);
+r.get("/api/admin/settings/audit",requireAdmin("inventory.audit_configure"),c.getSettings);
+r.patch("/api/admin/settings/audit",requireAdmin("inventory.audit_configure"),c.patchSettings);
+module.exports=r;

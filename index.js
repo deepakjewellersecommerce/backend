@@ -73,6 +73,9 @@ require("./models/gate-pass-escalation.model");
 require("./models/document-sequence.model");
 require("./models/lifecycle-config.model");
 require("./models/lifecycle-event.model");
+require("./models/pouch-weighment.model");
+require("./models/audit-cycle.model");
+require("./models/box-audit.model");
 
 // Import multi-metal pricing models
 require("./models/metal-price.model");
@@ -136,6 +139,8 @@ const pricing_configurator_routes = require("./routes/pricing-configurator.route
 const hot_swap_routes = require("./routes/hot-swap.routes");
 const gatepass_routes = require("./routes/gatepass.routes");
 const lifecycle_routes = require("./routes/lifecycle.routes");
+const pouch_routes = require("./routes/pouch.routes");
+const audit_cycle_routes = require("./routes/audit-cycle.routes");
 
 const passport = require("./utility/passport");
 const { validateRoutePermissions } = require("./config/validate-route-permissions");
@@ -280,6 +285,12 @@ app.use(pricing_configurator_routes);
 app.use(hot_swap_routes);
 app.use(gatepass_routes);
 app.use(lifecycle_routes);
+app.use(pouch_routes);
+app.use(audit_cycle_routes);
+
+// Daily audit cycle creation is safe in production; physical scan evidence is
+// submitted by the authenticated audit scanner workflow.
+if (process.env.NODE_ENV !== "test") require("./jobs/daily-audit").scheduleDailyAudit();
 app.post("/api/internal/cron/gatepass-sla", async (req, res, next) => {
   if (!process.env.INTERNAL_CRON_SECRET || req.get("x-cron-secret") !== process.env.INTERNAL_CRON_SECRET) return res.status(401).json({ success: false, message: "UNAUTHORIZED" });
   try { res.json({ success: true, ...(await require("./jobs/gatepass-sla").run()) }); } catch (error) { next(error); }
