@@ -58,6 +58,17 @@ const rfidTagSchema = new mongoose.Schema(
       enum: ["PIECE", "POUCH"],
       default: "PIECE",
     },
+    pouch: {
+      quantity: { type: Number, min: 0 },
+      grossWeight: { type: Number, min: 0 },
+      netWeight: { type: Number, min: 0 },
+      stoneWeight: { type: Number, min: 0 },
+      purity: { type: Number, min: 0 },
+      lastWeighedAt: Date,
+      weighmentCount: { type: Number, default: 0 },
+      lastWeighmentId: { type: mongoose.Schema.Types.ObjectId, ref: "PouchWeighment", default: null },
+    },
+    sealId: { type: String, default: null },
     // Tracking
     generatedBy: {
       type: mongoose.Schema.Types.ObjectId,

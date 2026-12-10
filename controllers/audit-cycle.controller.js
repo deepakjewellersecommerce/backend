@@ -1,0 +1,11 @@
+const catchAsync=require("../utility/catch-async"),{successRes}=require("../utility"),svc=require("../services/audit-cycle.service"),Cycle=require("../models/audit-cycle.model"),PDFDocument=require("pdfkit");
+exports.create=catchAsync(async(req,res)=>successRes(res,{cycle:await svc.create(req.admin)},201));
+exports.list=catchAsync(async(req,res)=>successRes(res,{cycles:await Cycle.find().sort({createdAt:-1}).limit(100).lean()}));
+exports.get=catchAsync(async(req,res)=>successRes(res,{cycle:await svc.getCycle(req.params.id)}));
+exports.scan=catchAsync(async(req,res)=>successRes(res,{audit:await svc.scan(req.params.id,req.body,req.admin)}));
+exports.lock=catchAsync(async(req,res)=>successRes(res,{box:await svc.lock(req.params.boxId,req.body,req.admin)}));
+exports.unlock=catchAsync(async(req,res)=>successRes(res,{box:await svc.unlock(req.params.boxId,req.body,req.admin)}));
+exports.resolve=catchAsync(async(req,res)=>successRes(res,{box:await svc.resolve(req.params.boxId,req.body,req.admin)}));
+exports.getSettings=catchAsync(async(req,res)=>successRes(res,{settings:await svc.settings()}));
+exports.patchSettings=catchAsync(async(req,res)=>successRes(res,{settings:await svc.updateSettings(req.body,req.admin)}));
+exports.pdf=catchAsync(async(req,res)=>{const data=await svc.pdfData(req.params.id);const doc=new PDFDocument({margin:40});res.setHeader("Content-Type","application/pdf");res.setHeader("Content-Disposition",`attachment; filename=audit-${data.dateKey}.pdf`);doc.pipe(res);doc.fontSize(18).text(`Daily Audit ${data.dateKey}`);doc.moveDown().fontSize(10).text(`Chain hash: ${data.chainHash||"PENDING"}`);doc.text(`Stats: ${JSON.stringify(data.stats)}`);for(const audit of data.boxAudits){doc.moveDown().fontSize(12).text(`Box ${audit.box?.code||audit.box} — ${audit.result}`);doc.fontSize(9).text(`Missing: ${(audit.missing||[]).join(", ")||"None"}`);doc.text(`Ghost: ${(audit.ghost||[]).join(", ")||"None"}`);doc.text(`Wrong box: ${(audit.wrongBox||[]).join(", ")||"None"}`);}doc.moveDown().fontSize(12).text("Overdue RGPs");(data.overdueRgps||[]).forEach(p=>doc.fontSize(9).text(`${p.passNumber} — due ${p.dueAt?.toISOString?.()||p.dueAt}`));doc.end();});
