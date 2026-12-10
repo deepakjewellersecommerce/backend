@@ -130,6 +130,11 @@ module.exports.addProduct_post = catchAsync(async (req, res) => {
       : [];
   }
 
+  if (["grossWeight", "netWeight"].some((field) => productData[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: productData.weightCaptureId, operatorId: req.admin?._id, entityType: "Product", entityId: undefined });
+    productData.weightCaptureId = capture?._id || null;
+    productData.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
   const product = new Product(productData);
 
   try {
@@ -143,6 +148,25 @@ module.exports.addProduct_post = catchAsync(async (req, res) => {
     } else {
       // Calculate and set price based on pricing mode
       await savedProd.calculatePrice();
+
+      // Q13 — resolve/create BOX{boxNumber}, store the home box and post an
+      // INITIAL_PLACEMENT movement into it.
+      if (productData.boxNumber) {
+        try {
+          const warehouseService = require("../services/warehouse.service");
+          await warehouseService.assignCatalogHomeBox({
+            product: savedProd,
+            boxNumber: productData.boxNumber,
+            quantity: 1,
+            actorId: req.admin ? req.admin._id : req.user ? req.user._id : null,
+          });
+        } catch (placementError) {
+          console.error(
+            "Initial catalogue placement failed (non-blocking):",
+            placementError.message
+          );
+        }
+      }
 
       const result = await Product.findById(savedProd._id).select("-__v");
       return successRes(res, {
@@ -355,11 +379,17 @@ module.exports.editProduct_post = catchAsync(async (req, res) => {
 
   const product = await Product.findById(productId);
   if (!product) return errorRes(res, 400, "Product not found.");
+  if (["grossWeight", "netWeight"].some((field) => productData[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: productData.weightCaptureId, operatorId: req.admin?._id, entityType: "Product", entityId: product._id });
+    productData.weightCaptureId = capture?._id || null;
+    productData.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
 
   // Only allow updating safe fields — never overwrite identity/hierarchy fields
   const allowedEditFields = [
     'productTitle', 'productSlug', 'productDescription', 'careHandling',
     'grossWeight', 'netWeight',
+    'weightCaptureId', 'weightSource',
     'pricingMode', 'staticPrice', 'salePrice',
     'isActive', 'isFeatured',
     'productImageUrl', 'seoTitle', 'seoDescription',

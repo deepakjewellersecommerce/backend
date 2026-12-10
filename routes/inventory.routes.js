@@ -1,52 +1,88 @@
 const express = require("express");
 const router = express.Router();
 const inventoryController = require("../controllers/inventory.controller");
-const { requireAdminLogin } = require("../middlewares/requireLogin");
-const { validateObjectId, validatePagination } = require("../middlewares/validation");
+const { requireAdmin, requireSuperAdmin } = require("../middlewares/requireLogin");
+const approvalController = require("../controllers/approval.controller");
 
-// Admin routes for inventory management
-router.get("/admin/inventory/summary", 
-  requireAdminLogin, 
-  inventoryController.getInventorySummary
+// Stock balances & movement ledger (FEATURE_PLAN.md §4.3.2)
+router.get(
+  "/api/admin/inventory/balances",
+  requireAdmin("inventory.view"),
+  inventoryController.getBalances
 );
 
-router.get("/admin/inventory/all", 
-  requireAdminLogin, 
-  validatePagination,
-  inventoryController.getAllInventory
+router.get(
+  "/api/admin/inventory/movements",
+  requireAdmin("inventory.view"),
+  inventoryController.getMovements
 );
 
-router.get("/admin/inventory/low-stock", 
-  requireAdminLogin, 
-  inventoryController.getLowStockItems
+router.get(
+  "/api/admin/inventory/movements/:id",
+  requireAdmin("inventory.view"),
+  inventoryController.getMovement
 );
 
-router.put("/admin/inventory/:inventoryId/stock", 
-  requireAdminLogin, 
-  validateObjectId('inventoryId'),
-  inventoryController.updateStock
+router.post(
+  "/api/admin/inventory/receipts",
+  requireAdmin("inventory.receive"),
+  inventoryController.postReceipt
 );
 
-router.put("/admin/inventory/bulk-reorder-points", 
-  requireAdminLogin, 
-  inventoryController.bulkUpdateReorderPoints
+router.post(
+  "/api/admin/inventory/transfers",
+  requireAdmin("inventory.transfer"),
+  inventoryController.postTransfer
 );
 
-router.get("/admin/inventory/:inventoryId/movements", 
-  requireAdminLogin, 
-  validateObjectId('inventoryId'),
-  validatePagination,
-  inventoryController.getInventoryMovements
+router.post(
+  "/api/admin/inventory/adjustments",
+  requireAdmin("inventory.adjust"),
+  inventoryController.postAdjustment
 );
 
-router.post("/admin/inventory", 
-  requireAdminLogin, 
-  inventoryController.createOrUpdateInventory
+router.post("/api/admin/inventory/transfers/:id/authorize", requireAdmin("inventory.authorize"), approvalController.authorize);
+router.post("/api/admin/inventory/transfers/:id/receive", requireAdmin("inventory.receive_transfer"), approvalController.receive);
+router.post("/api/admin/inventory/transfers/:id/cancel", requireAdmin("inventory.transfer"), approvalController.cancel);
+router.post("/api/admin/inventory/adjustments/:id/authorize", requireAdmin("inventory.authorize"), approvalController.authorize);
+router.post("/api/admin/inventory/adjustments/:id/confirm", requireAdmin("inventory.receive_transfer"), approvalController.receive);
+
+router.post(
+  "/api/admin/inventory/sales",
+  requireAdmin("inventory.sell"),
+  inventoryController.postSale
 );
 
-router.get("/admin/inventory/report", 
-  requireAdminLogin, 
-  inventoryController.generateStockReport
+router.post(
+  "/api/admin/inventory/sales/:id/reverse",
+  requireAdmin("inventory.adjust"),
+  inventoryController.reverseSale
+);
+
+router.get(
+  "/api/admin/inventory/find",
+  requireAdmin("inventory.view"),
+  inventoryController.find
+);
+
+router.get(
+  "/api/admin/inventory/low-stock",
+  requireAdmin("inventory.view"),
+  inventoryController.getLowStock
+);
+
+router.get(
+  "/api/admin/inventory/report",
+  requireAdmin("inventory.report"),
+  inventoryController.getReport
+);
+
+// Reconciliation is a super-admin operation ("super admin" per §4.3.2).
+router.post(
+  "/api/admin/inventory/reconcile",
+  requireAdmin("inventory.report"),
+  requireSuperAdmin,
+  inventoryController.reconcile
 );
 
 module.exports = router;

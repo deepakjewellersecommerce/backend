@@ -1,5 +1,5 @@
 require("dotenv").config();
-if (process.env.NODE_ENV !== "production") {
+if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
   // Start daily silver price cron job locally only
   require("./utility/silver-price-cron");
   
@@ -40,6 +40,48 @@ require("./models/loyalty-program.model");
 require("./models/user-loyalty.model");
 require("./models/inventory.model");
 
+// Phase 2 warehouse core (tree, balances, movement ledger)
+require("./models/inventory-node.model");
+require("./models/stock-balance.model");
+require("./models/stock-movement.model");
+require("./models/hardware-device.model");
+require("./models/weight-capture.model");
+require("./models/device-test-run.model");
+
+// Phase 0 foundations (settings, audit trail, roles)
+require("./models/role.model");
+require("./models/system-setting.model");
+require("./models/audit-log.model");
+require("./models/kyc-document.model");
+require("./models/retention-policy.model");
+require("./models/kyc-access-log.model");
+
+// Phase 1 foundations (sessions, warehouse nodes for zone grants)
+require("./models/admin-session.model");
+require("./models/inventory-node.model");
+
+// Phase 4 models (hot-swap policy & event audit)
+require("./models/hot-swap-policy.model");
+require("./models/hot-swap-event.model");
+
+// Phase 5 — approvals, gate passes, lifecycle
+require("./models/otp-challenge.model");
+require("./models/approval-request.model");
+require("./models/gate-pass-policy.model");
+require("./models/gate-pass.model");
+require("./models/gate-pass-escalation.model");
+require("./models/document-sequence.model");
+require("./models/lifecycle-config.model");
+require("./models/lifecycle-event.model");
+require("./models/pouch-weighment.model");
+require("./models/audit-cycle.model");
+require("./models/box-audit.model");
+
+// Phase 7 — GST invoices, templates and provider submissions
+require("./models/tax-invoice.model");
+require("./models/invoice-template.model");
+require("./models/einvoice-submission.model");
+
 // Import multi-metal pricing models
 require("./models/metal-price.model");
 require("./models/metal-group.model");
@@ -77,6 +119,7 @@ const loyalty_routes = require("./routes/loyalty.routes");
 const bulk_upload_routes = require("./routes/bulk-upload.routes");
 const stripe_payment_routes = require("./routes/stripe-payment.routes");
 const inventory_routes = require("./routes/inventory.routes");
+const warehouse_routes = require("./routes/warehouse.routes");
 
 // Import multi-metal pricing routes
 const metal_price_routes = require("./routes/metal-price.routes");
@@ -89,7 +132,24 @@ const rfid_tag_routes = require("./routes/rfid-tag.routes");
 const audit_log_routes = require("./routes/audit-log.routes");
 const pan_routes = require("./routes/pan.routes");
 
+// Phase 1 — RBAC roles, employee CRUD, settings
+const role_routes = require("./routes/role.routes");
+const employee_routes = require("./routes/employee.routes");
+const settings_routes = require("./routes/settings.routes");
+const hardware_routes = require("./routes/hardware.routes");
+const kyc_routes = require("./routes/kyc.routes");
+
+// Phase 4 — Pricing configurator & hot-swap
+const pricing_configurator_routes = require("./routes/pricing-configurator.routes");
+const hot_swap_routes = require("./routes/hot-swap.routes");
+const gatepass_routes = require("./routes/gatepass.routes");
+const lifecycle_routes = require("./routes/lifecycle.routes");
+const pouch_routes = require("./routes/pouch.routes");
+const audit_cycle_routes = require("./routes/audit-cycle.routes");
+const tax_invoice_routes = require("./routes/tax-invoice.routes");
+
 const passport = require("./utility/passport");
+const { validateRoutePermissions } = require("./config/validate-route-permissions");
 
 // Handle unhandled rejections globally to avoid crashes
 process.on("unhandledRejection", (reason, promise) => {
@@ -203,6 +263,7 @@ app.use(loyalty_routes);
 app.use(bulk_upload_routes);
 app.use(stripe_payment_routes);
 app.use(inventory_routes);
+app.use(warehouse_routes);
 // Silver price admin/manual update route
 const silver_price_routes = require("./routes/silver-price.routes");
 app.use(silver_price_routes);
@@ -217,6 +278,30 @@ app.use(dashboard_analytics_routes);
 app.use(rfid_tag_routes);
 app.use(audit_log_routes);
 app.use(pan_routes);
+
+// Phase 1 routes
+app.use(role_routes);
+app.use(employee_routes);
+app.use(settings_routes);
+app.use(hardware_routes);
+app.use(kyc_routes);
+
+// Phase 4 — pricing configurator & hot-swap routes
+app.use(pricing_configurator_routes);
+app.use(hot_swap_routes);
+app.use(gatepass_routes);
+app.use(lifecycle_routes);
+app.use(pouch_routes);
+app.use(audit_cycle_routes);
+
+// Daily audit cycle creation is safe in production; physical scan evidence is
+// submitted by the authenticated audit scanner workflow.
+if (process.env.NODE_ENV !== "test") require("./jobs/daily-audit").scheduleDailyAudit();
+app.use(tax_invoice_routes);
+app.post("/api/internal/cron/gatepass-sla", async (req, res, next) => {
+  if (!process.env.INTERNAL_CRON_SECRET || req.get("x-cron-secret") !== process.env.INTERNAL_CRON_SECRET) return res.status(401).json({ success: false, message: "UNAUTHORIZED" });
+  try { res.json({ success: true, ...(await require("./jobs/gatepass-sla").run()) }); } catch (error) { next(error); }
+});
 
 // Use product sequence routes (for SKU generation)
 const product_sequence_routes = require("./routes/product-sequence.routes");
@@ -264,6 +349,12 @@ app.get("/ready", async (req, res) => {
 app.all("/", (req, res) => {
   res.status(400).end();
 });
+
+// Boot validation: every declared route permission key must exist in the
+// catalog (FEATURE_PLAN.md §4.1). Unknown keys fail boot immediately;
+// legacy routes that declare no key are allowed (strictUnmapped: true in
+// tests opts them out).
+validateRoutePermissions(app);
 
 const ApiError = require("./utility/ApiError");
 

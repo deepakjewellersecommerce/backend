@@ -95,7 +95,31 @@ const variantPricingConfigSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Product"
     },
-    clonedAt: Date
+    clonedAt: Date,
+    // Phase 4: rate policy and weight bands for CUSTOM_DYNAMIC overrides
+    ratePolicy: {
+      source: { type: String, enum: ["AUTO", "MANUAL"], default: "AUTO" },
+      manualRatePerGram: { type: Number, default: null, min: 0 },
+      rateLockMinutes: { type: Number, default: null, min: 0 },
+      confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      confirmedAt: { type: Date, default: null }
+    },
+    weightBands: [
+      {
+        minGrams: { type: Number, min: 0 },
+        maxGrams: { type: Number, min: 0 },
+        ratePerGram: { type: Number, min: 0 },
+        makingChargeMode: {
+          type: String,
+          enum: ["PERCENT_OF_METAL", "FIXED"],
+          default: "PERCENT_OF_METAL"
+        },
+        makingChargeValue: { type: Number, default: 0, min: 0 },
+        wastagePercent: { type: Number, default: 0, min: 0 },
+        flatAddOn: { type: Number, default: 0, min: 0 },
+        label: { type: String, trim: true }
+      }
+    ]
   },
   { _id: false }
 );
@@ -142,6 +166,21 @@ const productVariantSchema = new mongoose.Schema(
       required: true,
     },
     size: { type: String, required: true },
+    // Q13 home box, inherited from the parent product unless overridden.
+    homeBox: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "InventoryNode",
+      default: null,
+    },
+    homeBoxNumber: { type: Number, default: null },
+    homeBoxCode: { type: String, uppercase: true, trim: true, default: null },
+    // Phase 3 — mandatory scale provenance (FEATURE_PLAN.md Delta 4).
+    weightCaptureId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WeightCapture",
+      default: null,
+    },
+    weightSource: { type: String, default: null },
     // Dynamic pricing fields
     pricingMode: {
       type: String,
@@ -159,6 +198,12 @@ const productVariantSchema = new mongoose.Schema(
     allComponentsFrozen: { type: Boolean, default: false },
     // Legacy static price field (for STATIC_PRICE mode)
     staticPrice: { type: Number, default: 0 },
+    // Phase 4: optional hot-swap policy override for this variant
+    hotSwapPolicyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "HotSwapPolicy",
+      default: null
+    },
     // Weight fields for dynamic pricing
     grossWeight: { type: Number, min: 0 },
     netWeight: { type: Number, min: 0 },
@@ -188,6 +233,8 @@ productVariantSchema.virtual("totalGemstoneCost").get(function () {
 
 // Index for efficient queries
 productVariantSchema.index({ productId: 1, size: 1 });
+productVariantSchema.index({ homeBox: 1 });
+productVariantSchema.index({ homeBoxNumber: 1 });
 
 /**
  * Instance method: Calculate and update price
