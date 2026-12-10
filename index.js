@@ -52,6 +52,9 @@ require("./models/device-test-run.model");
 require("./models/role.model");
 require("./models/system-setting.model");
 require("./models/audit-log.model");
+require("./models/kyc-document.model");
+require("./models/retention-policy.model");
+require("./models/kyc-access-log.model");
 
 // Phase 1 foundations (sessions, warehouse nodes for zone grants)
 require("./models/admin-session.model");
@@ -116,6 +119,7 @@ const role_routes = require("./routes/role.routes");
 const employee_routes = require("./routes/employee.routes");
 const settings_routes = require("./routes/settings.routes");
 const hardware_routes = require("./routes/hardware.routes");
+const kyc_routes = require("./routes/kyc.routes");
 
 // Phase 4 — Pricing configurator & hot-swap
 const pricing_configurator_routes = require("./routes/pricing-configurator.routes");
@@ -257,6 +261,7 @@ app.use(role_routes);
 app.use(employee_routes);
 app.use(settings_routes);
 app.use(hardware_routes);
+app.use(kyc_routes);
 
 // Phase 4 — pricing configurator & hot-swap routes
 app.use(pricing_configurator_routes);
