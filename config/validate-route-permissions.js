@@ -20,6 +20,7 @@
  */
 
 const { isValidPermissionKey } = require("./permissions");
+const SUPER_ADMIN_ONLY = "SUPER_ADMIN_ONLY";
 
 const PERMISSION_PROPS = ["permissionKey", "requiredPermission", "permission"];
 
@@ -150,7 +151,7 @@ function validateRoutePermissions(app, options = {}) {
       continue;
     }
     for (const key of entry.permissionKeys) {
-      if (!isValidPermissionKey(key)) {
+      if (key !== SUPER_ADMIN_ONLY && !isValidPermissionKey(key)) {
         unknown.push({ method: entry.method, path: entry.path, key });
       }
     }

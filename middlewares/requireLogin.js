@@ -119,6 +119,8 @@ module.exports.requireSuperAdmin = (req, res, next) => {
   if (req.admin && req.admin.isSuperAdmin === true) return next();
   return errorRes(res, 403, "Super admin access required.");
 };
+// Make the intentional super-admin-only policy visible to the boot auditor.
+module.exports.requireSuperAdmin.permissionKey = "SUPER_ADMIN_ONLY";
 
 const requirePermission = (permissionKey) => (req, res, next) => {
   // Fail closed: a route that names no permission is not a permission grant.
