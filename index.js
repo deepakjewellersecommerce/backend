@@ -40,6 +40,11 @@ require("./models/loyalty-program.model");
 require("./models/user-loyalty.model");
 require("./models/inventory.model");
 
+// Phase 2 warehouse core (tree, balances, movement ledger)
+require("./models/inventory-node.model");
+require("./models/stock-balance.model");
+require("./models/stock-movement.model");
+
 // Phase 0 foundations (settings, audit trail, roles)
 require("./models/role.model");
 require("./models/system-setting.model");
@@ -86,6 +91,7 @@ const loyalty_routes = require("./routes/loyalty.routes");
 const bulk_upload_routes = require("./routes/bulk-upload.routes");
 const stripe_payment_routes = require("./routes/stripe-payment.routes");
 const inventory_routes = require("./routes/inventory.routes");
+const warehouse_routes = require("./routes/warehouse.routes");
 
 // Import multi-metal pricing routes
 const metal_price_routes = require("./routes/metal-price.routes");
@@ -218,6 +224,7 @@ app.use(loyalty_routes);
 app.use(bulk_upload_routes);
 app.use(stripe_payment_routes);
 app.use(inventory_routes);
+app.use(warehouse_routes);
 // Silver price admin/manual update route
 const silver_price_routes = require("./routes/silver-price.routes");
 app.use(silver_price_routes);

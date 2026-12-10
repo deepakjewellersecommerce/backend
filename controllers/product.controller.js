@@ -144,6 +144,25 @@ module.exports.addProduct_post = catchAsync(async (req, res) => {
       // Calculate and set price based on pricing mode
       await savedProd.calculatePrice();
 
+      // Q13 — resolve/create BOX{boxNumber}, store the home box and post an
+      // INITIAL_PLACEMENT movement into it.
+      if (productData.boxNumber) {
+        try {
+          const warehouseService = require("../services/warehouse.service");
+          await warehouseService.assignCatalogHomeBox({
+            product: savedProd,
+            boxNumber: productData.boxNumber,
+            quantity: 1,
+            actorId: req.admin ? req.admin._id : req.user ? req.user._id : null,
+          });
+        } catch (placementError) {
+          console.error(
+            "Initial catalogue placement failed (non-blocking):",
+            placementError.message
+          );
+        }
+      }
+
       const result = await Product.findById(savedProd._id).select("-__v");
       return successRes(res, {
         product: result,

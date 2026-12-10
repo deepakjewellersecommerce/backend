@@ -142,6 +142,14 @@ const productVariantSchema = new mongoose.Schema(
       required: true,
     },
     size: { type: String, required: true },
+    // Q13 home box, inherited from the parent product unless overridden.
+    homeBox: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "InventoryNode",
+      default: null,
+    },
+    homeBoxNumber: { type: Number, default: null },
+    homeBoxCode: { type: String, uppercase: true, trim: true, default: null },
     // Dynamic pricing fields
     pricingMode: {
       type: String,
@@ -188,6 +196,8 @@ productVariantSchema.virtual("totalGemstoneCost").get(function () {
 
 // Index for efficient queries
 productVariantSchema.index({ productId: 1, size: 1 });
+productVariantSchema.index({ homeBox: 1 });
+productVariantSchema.index({ homeBoxNumber: 1 });
 
 /**
  * Instance method: Calculate and update price
