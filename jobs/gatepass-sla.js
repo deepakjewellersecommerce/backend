@@ -1,0 +1,1 @@
+const cron=require('node-cron');const service=require('../services/gatepass.service');function run(){return service.runSla();}function schedule(){return cron.schedule('*/5 * * * *',()=>run().catch(e=>console.error('[gatepass-sla]',e.message)));}module.exports={run,schedule};

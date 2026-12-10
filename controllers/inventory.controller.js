@@ -169,9 +169,10 @@ module.exports.postTransfer = catchAsync(async (req, res) => {
   if (!payload.from) throw new ApiError(400, "SOURCE_REQUIRED");
   if (!payload.to) throw new ApiError(400, "DESTINATION_REQUIRED");
 
-  const movement = await stockMovementService.postMovement(payload);
+  if (!req.body.receiverId) throw new ApiError(400, "RECEIVER_REQUIRED");
+  const created = await require("../services/approval.service").create({ kind: "TRANSFER", maker: req.admin?._id, authorizer: req.body.authorizerId, receiver: req.body.receiverId, payload });
   res.status(201);
-  successRes(res, { movement });
+  successRes(res, created);
 });
 
 module.exports.postAdjustment = catchAsync(async (req, res) => {
@@ -203,10 +204,10 @@ module.exports.postAdjustment = catchAsync(async (req, res) => {
     payload.weightCaptureId = capture?._id || null;
     payload.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
   }
-  const movement = await stockMovementService.postMovement(payload);
-
+  if (!req.body.receiverId) throw new ApiError(400, "RECEIVER_REQUIRED");
+  const created = await require("../services/approval.service").create({ kind: "ADJUSTMENT", maker: req.admin?._id, authorizer: req.body.authorizerId, receiver: req.body.receiverId, payload });
   res.status(201);
-  successRes(res, { movement });
+  successRes(res, created);
 });
 
 module.exports.postSale = catchAsync(async (req, res) => {
