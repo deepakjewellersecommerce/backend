@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const XLSX = require("xlsx");
 const csv = require("csv-parser");
 const fs = require("fs");
@@ -181,7 +182,7 @@ function validateProductData(data, rowNumber) {
 async function createProductFromData(data) {
   // Find or create category
   let category = await ProductCategory.findOne({ 
-    name: { $regex: new RegExp(`^${data.category}$`, 'i') }
+    name: { $regex: new RegExp(`^${escapeRegex(data.category)}$`, 'i') }
   });
   
   if (!category) {
@@ -196,7 +197,7 @@ async function createProductFromData(data) {
   let brand = null;
   if (data.brand && data.brand.trim() !== '') {
     brand = await Brand.findOne({ 
-      brand_name: { $regex: new RegExp(`^${data.brand}$`, 'i') }
+      brand_name: { $regex: new RegExp(`^${escapeRegex(data.brand)}$`, 'i') }
     });
     
     if (!brand) {

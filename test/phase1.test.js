@@ -728,6 +728,8 @@ describe("Phase 1 — zone access enforcement", () => {
 
 describe("Phase 1 — configurable rate limiting", () => {
   it("returns 429 with rate-limit headers on the 31st request in a minute", async () => {
+    await SystemSetting.create({ key: "security.rateLimit.perIpPerMinute", value: 30 });
+    resetRateLimiters();
     let lastResponse;
     for (let i = 0; i < 31; i += 1) {
       lastResponse = await request(app).get("/api/test/ping");
@@ -787,6 +789,116 @@ describe("Phase 1 — configurable rate limiting", () => {
   });
 });
 
+describe("Phase 1 — per-IP default is 300", () => {
+  it("reports 300 and allows well over 30 requests when nothing is stored", async () => {
+    const superAdmin = await createAdmin({ isSuperAdmin: true });
+    const security = await request(app)
+      .get("/api/admin/settings/security")
+      .set(asAdmin(signAdminToken(superAdmin)));
+    expect(security.body.data.rateLimit.perIpPerMinute).toBe(300);
+
+    for (let i = 0; i < 40; i += 1) {
+      expect((await request(app).get("/api/test/ping")).status).toBe(200);
+    }
+  });
+
+  it("keeps a stored perIpPerMinute of 30 over the default", async () => {
+    await SystemSetting.create({ key: "security.rateLimit.perIpPerMinute", value: 30 });
+    resetRateLimiters();
+
+    for (let i = 0; i < 30; i += 1) {
+      expect((await request(app).get("/api/test/ping")).status).toBe(200);
+    }
+    expect((await request(app).get("/api/test/ping")).status).toBe(429);
+  });
+
+  it("falls back to 300, not the legacy 30, when the stored value is unusable", async () => {
+    await SystemSetting.create({ key: "security.rateLimit.perIpPerMinute", value: "not-a-number" });
+    resetRateLimiters();
+
+    const superAdmin = await createAdmin({ isSuperAdmin: true });
+    const security = await request(app)
+      .get("/api/admin/settings/security")
+      .set(asAdmin(signAdminToken(superAdmin)));
+    expect(security.body.data.rateLimit.perIpPerMinute).toBe(300);
+
+    for (let i = 0; i < 31; i += 1) {
+      expect((await request(app).get("/api/test/ping")).status).toBe(200);
+    }
+  });
+});
+
+describe("Phase 1 — access settings honesty", () => {
+  it("counts active non-super employees with no role or no zone access as unassigned", async () => {
+    const zone = await InventoryNode.create({
+      role: "STORAGE",
+      type: "ZONE",
+      name: "Gold Vault",
+      code: "ZONE-GOLD-ACC",
+      metalScope: "GOLD",
+      holdsStock: false,
+    });
+    const emptyRole = await createRole({ permissions: ["inventory.view"] });
+    const allRole = await createRole({
+      permissions: ["inventory.view"],
+      zoneAccessMode: "ALL",
+    });
+    const grantedRole = await createRole({
+      permissions: ["inventory.view"],
+      zoneGrants: [{ zone: zone._id, level: "READ" }],
+    });
+    await createAdmin({ role: null });
+    await createAdmin({ role: emptyRole });
+    await createAdmin({ role: allRole });
+    await createAdmin({ role: grantedRole });
+    await createAdmin({ role: null, status: "DISABLED" });
+    await createAdmin({ role: null, isSuperAdmin: true });
+
+    const superAdmin = await createAdmin({ isSuperAdmin: true });
+    const access = await request(app)
+      .get("/api/admin/settings/access")
+      .set(asAdmin(signAdminToken(superAdmin)));
+    expect(access.status).toBe(200);
+    expect(access.body.data.unassignedEmployees).toBe(2);
+  });
+
+  it("lists warehouses under locations while zones stays ZONE-only", async () => {
+    const zone = await InventoryNode.create({
+      role: "STORAGE",
+      type: "ZONE",
+      name: "Gold Vault",
+      code: "ZONE-GOLD-LOC",
+      metalScope: "GOLD",
+      holdsStock: false,
+    });
+    const warehouse = await InventoryNode.create({
+      role: "STORAGE",
+      type: "WAREHOUSE",
+      name: "Main Warehouse",
+      code: "WH-MAIN",
+      holdsStock: false,
+    });
+
+    const superAdmin = await createAdmin({ isSuperAdmin: true });
+    const access = await request(app)
+      .get("/api/admin/settings/access")
+      .set(asAdmin(signAdminToken(superAdmin)));
+    expect(access.status).toBe(200);
+
+    const { zones, locations } = access.body.data;
+    expect(zones.map((z) => z._id)).toEqual([String(zone._id)]);
+    expect(locations.map((l) => l._id)).toEqual(
+      expect.arrayContaining([String(zone._id), String(warehouse._id)])
+    );
+    expect(locations.every((l) => ["WAREHOUSE", "ZONE"].includes(l.type))).toBe(true);
+    expect(locations.find((l) => l._id === String(warehouse._id))).toMatchObject({
+      name: "Main Warehouse",
+      code: "WH-MAIN",
+      type: "WAREHOUSE",
+    });
+  });
+});
+
 describe("Phase 1 — settings endpoints", () => {
   it("reads and updates security, access and company settings", async () => {
     const superAdmin = await createAdmin({ isSuperAdmin: true });
@@ -796,13 +908,14 @@ describe("Phase 1 — settings endpoints", () => {
       .get("/api/admin/settings/security")
       .set(asAdmin(token));
     expect(security.status).toBe(200);
-    expect(security.body.data.rateLimit.perIpPerMinute).toBe(30);
+    expect(security.body.data.rateLimit.perIpPerMinute).toBe(300);
 
     const access = await request(app)
       .get("/api/admin/settings/access")
       .set(asAdmin(token));
     expect(access.status).toBe(200);
     expect(Array.isArray(access.body.data.zones)).toBe(true);
+    expect(typeof access.body.data.unassignedEmployees).toBe("number");
 
     const company = await request(app)
       .patch("/api/admin/settings/company")

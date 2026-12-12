@@ -25,6 +25,25 @@ function isExempt(req) {
   return EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
+// Admin SPA routes are budgeted per admin by adminUserLimiter, so the per-IP
+// limiter skips them. The unauthenticated sign-in endpoints stay per-IP limited.
+const ADMIN_PREFIXES = ["/admin/", "/api/admin/"];
+const UNAUTHENTICATED_ADMIN_PATHS = new Set([
+  "/admin/signin",
+  "/api/admin/signin",
+  "/api/admin/auth/totp/verify",
+]);
+
+function isAuthenticatedAdminPath(req) {
+  // Express routes are case-insensitive and ignore a trailing slash, so normalise
+  // the same way before comparing; otherwise "/ADMIN/SIGNIN/" would bypass the limit.
+  const path = ((req && req.path) || "").toLowerCase().replace(/\/+$/, "");
+  return (
+    ADMIN_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
+    !UNAUTHENTICATED_ADMIN_PATHS.has(path)
+  );
+}
+
 const SETTINGS_TTL_MS = 30 * 1000;
 let settingsCache = null;
 let settingsCacheAt = 0;
@@ -48,14 +67,12 @@ async function getRateLimitSettings(force = false) {
       perIpPerMinute,
       perUserPerMinute,
       authPer15Minutes,
-      legacyPerIp,
       legacyPerUser,
     ] = await Promise.all([
       getSetting("security.rateLimit.enabled", true),
-      getSetting("security.rateLimit.perIpPerMinute", undefined),
+      getSetting("security.rateLimit.perIpPerMinute", 300),
       getSetting("security.rateLimit.perUserPerMinute", undefined),
       getSetting("security.rateLimit.authPer15Minutes", 5),
-      getSetting("rateLimit.perIpPerMin", 30),
       getSetting("rateLimit.perAdminPerMin", 120),
     ]);
 
@@ -63,7 +80,7 @@ async function getRateLimitSettings(force = false) {
       enabled: enabled !== false,
       perIpPerMinute: Number.isFinite(Number(perIpPerMinute))
         ? Number(perIpPerMinute)
-        : Number(legacyPerIp) || 30,
+        : 300,
       perUserPerMinute: Number.isFinite(Number(perUserPerMinute))
         ? Number(perUserPerMinute)
         : Number(legacyPerUser) || 120,
@@ -79,7 +96,7 @@ async function getRateLimitSettings(force = false) {
       console.error("[rateLimiter] Failed to load settings:", err.message);
       return {
         enabled: true,
-        perIpPerMinute: 30,
+        perIpPerMinute: 300,
         perUserPerMinute: 120,
         authPer15Minutes: 5,
       };
@@ -105,7 +122,7 @@ function limitHandler(req, res, _next, options) {
 }
 
 /**
- * Per-IP limiter (global). Default: 30 requests/minute/IP.
+ * Per-IP limiter (global). Default: 300 requests/minute/IP.
  */
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -115,7 +132,7 @@ const apiLimiter = rateLimit({
   limit: async () => (await getRateLimitSettings()).perIpPerMinute,
   skip: async (req) => {
     const config = await getRateLimitSettings();
-    return !config.enabled || isExempt(req);
+    return !config.enabled || isExempt(req) || isAuthenticatedAdminPath(req);
   },
   handler: limitHandler,
   message: "Too many requests from this IP, please try again later.",

@@ -55,13 +55,31 @@ exports.purgeOne = catchAsync(async (req, res) => {
   if (!doc.retention?.retainUntil || doc.retention.retainUntil > new Date()) return errorRes(res, 409, "Document is not eligible for purge.");
   const result = await S.purge({ dryRun: false, documentId: doc._id, ...context(req) }); return successRes(res, result);
 });
+// Returns the integer query value clamped to [min, max], the fallback when absent, or null when not an integer.
+const intQuery = (raw, fallback, min, max) => {
+  if (raw === undefined) return fallback;
+  if (!/^\d+$/.test(String(raw))) return null;
+  return Math.min(Math.max(Number(raw), min), max);
+};
 exports.expiring = catchAsync(async (req, res) => {
-  const until = new Date(Date.now() + 30 * 86400000);
-  const docs = await S.KycDocument.find({ status: { $ne: "PURGED" }, "retention.retainUntil": { $lte: until, $ne: null } }).sort({ "retention.retainUntil": 1 });
+  const withinDays = intQuery(req.query.withinDays, 30, 1, 3650);
+  const limit = intQuery(req.query.limit, 50, 1, 200);
+  if (withinDays === null || limit === null) return errorRes(res, 400, "withinDays and limit must be positive integers.");
+  const until = new Date(Date.now() + withinDays * 86400000);
+  const docs = await S.KycDocument.find({ status: { $ne: "PURGED" }, "retention.retainUntil": { $lte: until, $ne: null } }).sort({ "retention.retainUntil": 1 }).limit(limit);
   await Promise.all(docs.map((d) => S.logAccess({ document: d, ...context(req), action: "VIEW", purpose: "RETENTION_QUEUE" })));
   return successRes(res, docs.map(S.safeView));
 });
-exports.accessLogs = catchAsync(async (_req, res) => successRes(res, await S.KycAccessLog.find().sort({ createdAt: -1 }).limit(500).lean()));
+exports.accessLogs = catchAsync(async (req, res) => {
+  const limit = intQuery(req.query.limit, 50, 1, 500);
+  if (limit === null) return errorRes(res, 400, "limit must be a positive integer.");
+  const filter = {};
+  if (req.query.customerId !== undefined) {
+    if (!mongoose.isValidObjectId(req.query.customerId)) return errorRes(res, 400, "Invalid customer ID.");
+    filter.customer = req.query.customerId;
+  }
+  return successRes(res, await S.KycAccessLog.find(filter).sort({ createdAt: -1 }).limit(limit).lean());
+});
 exports.getRetention = catchAsync(async (_req, res) => successRes(res, await S.getPolicy()));
 exports.updateRetention = catchAsync(async (req, res) => {
   const { retentionMonths, purgeMode, graceDays } = req.body;

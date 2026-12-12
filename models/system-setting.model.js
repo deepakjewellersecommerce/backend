@@ -45,19 +45,18 @@ const systemSettingSchema = new mongoose.Schema(
 
 /**
  * Built-in defaults. A stored SystemSetting document always wins over these.
- * Category is derived from the key prefix (e.g. "rateLimit.perIpPerMin" ->
- * "rateLimit") when a setting is first written.
+ * Category is derived from the key prefix (e.g. "security.rateLimit.perIpPerMinute" ->
+ * "security") when a setting is first written.
  */
 const DEFAULT_SETTINGS = {
   "audit.sealedSamplePercent": 0,
   "hardware.scaleMandatory": true,
   "lifecycle.enabled": false,
-  // Phase 0 legacy keys (kept for compatibility).
-  "rateLimit.perIpPerMin": 30,
+  // Phase 0 legacy key (kept for compatibility).
   "rateLimit.perAdminPerMin": 120,
   // Phase 1 contract keys (FEATURE_PLAN.md §2.1 A4 / Q15).
   "security.rateLimit.enabled": true,
-  "security.rateLimit.perIpPerMinute": 30,
+  "security.rateLimit.perIpPerMinute": 300,
   "security.rateLimit.perUserPerMinute": 120,
   "security.rateLimit.authPer15Minutes": 5,
   "session.idleMinutes": 15,
@@ -75,7 +74,7 @@ const SystemSetting = mongoose.model("SystemSetting", systemSettingSchema);
  * Never throws: a failed DB read is logged and falls back to the defaults so
  * callers (boot code, rate limiter) can always proceed.
  *
- * @param {string} key e.g. "rateLimit.perIpPerMin"
+ * @param {string} key e.g. "session.idleMinutes"
  * @param {*} [defaultValue] returned only when neither the DB nor
  *   DEFAULT_SETTINGS has the key
  * @returns {Promise<*>}

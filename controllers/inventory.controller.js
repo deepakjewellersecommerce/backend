@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const catchAsync = require("../utility/catch-async");
 const { successRes } = require("../utility");
@@ -265,8 +266,8 @@ module.exports.find = catchAsync(async (req, res) => {
   // 3) Product SKU / title
   const products = await Product.find({
     $or: [
-      { skuNo: { $regex: query, $options: "i" } },
-      { productTitle: { $regex: query, $options: "i" } },
+      { skuNo: { $regex: escapeRegex(query), $options: "i" } },
+      { productTitle: { $regex: escapeRegex(query), $options: "i" } },
     ],
   })
     .select("productTitle skuNo metalType homeBoxNumber homeBoxCode")

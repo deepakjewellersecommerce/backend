@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const catchAsync = require("../utility/catch-async");
 const { successRes } = require("../utility");
@@ -23,9 +24,9 @@ module.exports.listNodes = catchAsync(async (req, res) => {
   if (boxNumber !== undefined) filter.boxNumber = Number(boxNumber);
   if (q) {
     filter.$or = [
-      { name: { $regex: q, $options: "i" } },
-      { code: { $regex: q, $options: "i" } },
-      { pathLabel: { $regex: q, $options: "i" } },
+      { name: { $regex: escapeRegex(q), $options: "i" } },
+      { code: { $regex: escapeRegex(q), $options: "i" } },
+      { pathLabel: { $regex: escapeRegex(q), $options: "i" } },
     ];
   }
 

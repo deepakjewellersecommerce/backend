@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const asynchandler = require("express-async-handler");
 const {
@@ -260,7 +261,7 @@ const bulkAddProducts = catchAsync(async function (products) {
             color_name: String(color).toLowerCase(),
             hexcode:
               namedColors.find((e) =>
-                e.name.toLowerCase().match(new RegExp(`^${String(color).toLowerCase()}`))
+                e.name.toLowerCase().match(new RegExp(`^${escapeRegex(String(color).toLowerCase())}`))
               )?.hex || "#ffffff",
             slug: String(color).toUpperCase(),
           };
@@ -425,7 +426,7 @@ module.exports.allProducts_get = catchAsync(async (req, res) => {
   const filter = {};
 
   if (search) {
-    filter.productTitle = { $regex: search, $options: "i" };
+    filter.productTitle = { $regex: escapeRegex(search), $options: "i" };
   }
 
   if (!isAdmin) {
@@ -685,8 +686,8 @@ module.exports.searchProduct = async (req, res) => {
   const queryObject = {};
   console.log(query);
   if (query) {
-    queryObject.displayName = { $regex: query, $options: "i" };
-    queryObject.product_subCategory = { $regex: query, $options: "i" };
+    const pattern = { $regex: escapeRegex(query), $options: "i" };
+    queryObject.$or = [{ productTitle: pattern }, { skuNo: pattern }];
   }
   try {
     const findProduct = await Product.find(queryObject);
@@ -705,7 +706,8 @@ module.exports.prodct_search_get = async (req, res) => {
     const { query } = req.query;
     const queryObject = {};
     if (query) {
-      queryObject.displayName = { $regex: query, $options: "i" };
+      const pattern = { $regex: escapeRegex(query), $options: "i" };
+      queryObject.$or = [{ productTitle: pattern }, { skuNo: pattern }];
     }
     const findProduct = await Product.find(queryObject).limit(5);
     if (findProduct) {

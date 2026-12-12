@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const Banner = require("../models/banner.model");
 const mongoose = require("mongoose");
 const { errorRes, successRes, internalServerError } = require("../utility");
@@ -130,9 +131,9 @@ module.exports.getAllBanners_get = catchAsync(async (req, res) => {
 
   if (search) {
     filter.$or = [
-      { title: { $regex: search, $options: "i" } },
-      { content: { $regex: search, $options: "i" } },
-      { slug: { $regex: search, $options: "i" } },
+      { title: { $regex: escapeRegex(search), $options: "i" } },
+      { content: { $regex: escapeRegex(search), $options: "i" } },
+      { slug: { $regex: escapeRegex(search), $options: "i" } },
     ];
   }
 

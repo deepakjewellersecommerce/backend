@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 
 /**
@@ -446,7 +447,7 @@ subcategorySchema.statics.search = async function (query, options = {}) {
 
   const filter = {
     isActive: true,
-    name: { $regex: query, $options: "i" }
+    name: { $regex: escapeRegex(query), $options: "i" }
   };
 
   if (categoryId) {

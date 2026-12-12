@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const { AuditLog, AUDIT_ENTITIES, AUDIT_ACTIONS } = require("../models/audit-log.model");
 const { successRes, errorRes } = require("../utility");
 const catchAsync = require("../utility/catch-async");
@@ -22,7 +23,7 @@ module.exports.getAuditLogs = catchAsync(async (req, res) => {
   if (entityType) filter.entityType = entityType;
   if (entityId) filter.entityId = entityId;
   if (action) filter.action = action;
-  if (actorName) filter.actorName = { $regex: actorName, $options: "i" };
+  if (actorName) filter.actorName = { $regex: escapeRegex(actorName), $options: "i" };
   if (startDate || endDate) {
     filter.createdAt = {};
     if (startDate) filter.createdAt.$gte = new Date(startDate);

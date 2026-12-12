@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 const bcrypt = require("bcrypt");
@@ -139,9 +140,9 @@ module.exports.listEmployees = catchAsync(async (req, res) => {
         ...(filter.$and || []),
         {
           $or: [
-            { name: { $regex: term, $options: "i" } },
-            { email: { $regex: term, $options: "i" } },
-            { employeeCode: { $regex: term, $options: "i" } },
+            { name: { $regex: escapeRegex(term), $options: "i" } },
+            { email: { $regex: escapeRegex(term), $options: "i" } },
+            { employeeCode: { $regex: escapeRegex(term), $options: "i" } },
           ],
         },
       ];

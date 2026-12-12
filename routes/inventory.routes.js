@@ -41,6 +41,8 @@ router.post(
   inventoryController.postAdjustment
 );
 
+router.get("/api/admin/inventory/transfers", requireAdmin("inventory.view"), approvalController.list);
+
 router.post("/api/admin/inventory/transfers/:id/authorize", requireAdmin("inventory.authorize"), approvalController.authorize);
 router.post("/api/admin/inventory/transfers/:id/receive", requireAdmin("inventory.receive_transfer"), approvalController.receive);
 router.post("/api/admin/inventory/transfers/:id/cancel", requireAdmin("inventory.transfer"), approvalController.cancel);

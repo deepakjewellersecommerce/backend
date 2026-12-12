@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const User_Order = mongoose.model("User_Order");
 const User = mongoose.model("User");
@@ -116,15 +117,15 @@ module.exports.getAllOrders_get = catchAsync(async (req, res) => {
     // Look up users by name or phone (phoneNumber is Number, use $expr for phone)
     const userMatches = await User.find({
       $or: [
-        { name: { $regex: s, $options: "i" } },
-        { $expr: { $regexMatch: { input: { $toString: "$phoneNumber" }, regex: s, options: "i" } } },
+        { name: { $regex: escapeRegex(s), $options: "i" } },
+        { $expr: { $regexMatch: { input: { $toString: "$phoneNumber" }, regex: escapeRegex(s), options: "i" } } },
       ],
     }).select("_id");
     const buyerIds = userMatches.map((u) => u._id);
 
     filter.$or = [
-      { "shippingAddress.name": { $regex: s, $options: "i" } },
-      { "shippingAddress.phone": { $regex: s, $options: "i" } },
+      { "shippingAddress.name": { $regex: escapeRegex(s), $options: "i" } },
+      { "shippingAddress.phone": { $regex: escapeRegex(s), $options: "i" } },
       ...(buyerIds.length ? [{ buyer: { $in: buyerIds } }] : []),
     ];
   }
@@ -274,16 +275,16 @@ module.exports.exportOrders_get = catchAsync(async (req, res) => {
     // Look up users by name or phone (phoneNumber is Number, use $expr for phone)
     const userMatches = await User.find({
       $or: [
-        { name: { $regex: s, $options: "i" } },
-        { $expr: { $regexMatch: { input: { $toString: "$phoneNumber" }, regex: s, options: "i" } } },
+        { name: { $regex: escapeRegex(s), $options: "i" } },
+        { $expr: { $regexMatch: { input: { $toString: "$phoneNumber" }, regex: escapeRegex(s), options: "i" } } },
       ],
     }).select("_id");
     const buyerIds = userMatches.map((u) => u._id);
 
     filter.$or = [
-      { orderNumber: { $regex: s, $options: "i" } },
-      { "shippingAddress.name": { $regex: s, $options: "i" } },
-      { "shippingAddress.phone": { $regex: s, $options: "i" } },
+      { orderNumber: { $regex: escapeRegex(s), $options: "i" } },
+      { "shippingAddress.name": { $regex: escapeRegex(s), $options: "i" } },
+      { "shippingAddress.phone": { $regex: escapeRegex(s), $options: "i" } },
       ...(buyerIds.length ? [{ buyer: { $in: buyerIds } }] : []),
     ];
   }

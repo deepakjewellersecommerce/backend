@@ -40,7 +40,7 @@ async function readSecuritySettings() {
     getSetting("session.idleMinutes", 15),
     getSetting("session.absoluteHours", 12),
     getSetting("security.rateLimit.enabled", true),
-    getSetting("security.rateLimit.perIpPerMinute", 30),
+    getSetting("security.rateLimit.perIpPerMinute", 300),
     getSetting("security.rateLimit.perUserPerMinute", 120),
     getSetting("security.rateLimit.authPer15Minutes", 5),
   ]);
@@ -52,7 +52,7 @@ async function readSecuritySettings() {
     },
     rateLimit: {
       enabled: enabled !== false,
-      perIpPerMinute: Number(perIpPerMinute) || 30,
+      perIpPerMinute: Number(perIpPerMinute) || 300,
       perUserPerMinute: Number(perUserPerMinute) || 120,
       authPer15Minutes: Number(authPer15Minutes) || 5,
     },
@@ -132,9 +132,16 @@ module.exports.updateSecuritySettings = catchAsync(async (req, res) => {
 });
 
 module.exports.getAccessSettings = catchAsync(async (req, res) => {
-  const [zones, roles] = await Promise.all([
+  const [zones, locations, roles] = await Promise.all([
     InventoryNode.find({ type: "ZONE", isActive: { $ne: false } })
       .select("_id name code metalScope")
+      .sort({ name: 1 })
+      .lean(),
+    InventoryNode.find({
+      type: { $in: ["WAREHOUSE", "ZONE"] },
+      isActive: { $ne: false },
+    })
+      .select("_id name code type")
       .sort({ name: 1 })
       .lean(),
     Role.find({ isActive: { $ne: false } })
@@ -156,10 +163,27 @@ module.exports.getAccessSettings = catchAsync(async (req, res) => {
 
   const employeeCount = await Admin.countDocuments({});
 
+  // Unassigned = active, non-super employee with no role, or a role that grants
+  // no zone access (not ALL and no zoneGrants). Super admins bypass zone checks.
+  const noZoneRoleIds = roles
+    .filter(
+      (role) =>
+        role.zoneAccessMode !== "ALL" &&
+        !(Array.isArray(role.zoneGrants) && role.zoneGrants.length > 0)
+    )
+    .map((role) => role._id);
+  const unassignedEmployees = await Admin.countDocuments({
+    status: { $ne: "DISABLED" },
+    isActive: { $ne: false },
+    isSuperAdmin: { $ne: true },
+    $or: [{ role: null }, { role: { $in: noZoneRoleIds } }],
+  });
+
   return successRes(res, {
-    locations: zones,
+    locations,
     zones,
     employeeCount,
+    unassignedEmployees,
     roles: roles.map((role) => ({
       _id: role._id,
       name: role.name,
