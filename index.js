@@ -185,6 +185,8 @@ const connectDB = async () => {
 connectDB();
 
 const app = express();
+// Vercel adds exactly one proxy hop; `true` would let clients spoof X-Forwarded-For.
+app.set('trust proxy', 1);
 
 // Middleware to ensure DB connection for every request in serverless
 app.use(async (req, res, next) => {
