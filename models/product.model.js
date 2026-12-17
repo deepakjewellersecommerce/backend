@@ -124,7 +124,31 @@ const productPricingConfigSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Subcategory"
     },
-    clonedAt: Date
+    clonedAt: Date,
+    // Phase 4: rate policy and weight bands for CUSTOM_DYNAMIC overrides
+    ratePolicy: {
+      source: { type: String, enum: ["AUTO", "MANUAL"], default: "AUTO" },
+      manualRatePerGram: { type: Number, default: null, min: 0 },
+      rateLockMinutes: { type: Number, default: null, min: 0 },
+      confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      confirmedAt: { type: Date, default: null }
+    },
+    weightBands: [
+      {
+        minGrams: { type: Number, min: 0 },
+        maxGrams: { type: Number, min: 0 },
+        ratePerGram: { type: Number, min: 0 },
+        makingChargeMode: {
+          type: String,
+          enum: ["PERCENT_OF_METAL", "FIXED"],
+          default: "PERCENT_OF_METAL"
+        },
+        makingChargeValue: { type: Number, default: 0, min: 0 },
+        wastagePercent: { type: Number, default: 0, min: 0 },
+        flatAddOn: { type: Number, default: 0, min: 0 },
+        label: { type: String, trim: true }
+      }
+    ]
   },
   { _id: false }
 );
@@ -223,6 +247,37 @@ const productSchema = new mongoose.Schema(
       type: String // "G22-F-N-T-SI"
     },
 
+    // Q13 home box — the catalogue origin box, `BOX{homeBoxNumber}`. The
+    // current location always comes from StockBalance / RfidTag.currentNode.
+    homeBox: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "InventoryNode",
+      default: null
+    },
+    homeBoxNumber: {
+      type: Number,
+      default: null
+    },
+    homeBoxCode: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: null
+    },
+
+    // Phase 3 — mandatory scale provenance (FEATURE_PLAN.md Delta 4).
+    // Every weight-bearing write carries the signed WeightCapture it came
+    // from; `weightSource` is "SCALE" or "MANUAL_OVERRIDE" (break-glass).
+    weightCaptureId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "WeightCapture",
+      default: null
+    },
+    weightSource: {
+      type: String,
+      default: null
+    },
+
     // Metal Type (auto-filled from Material)
     metalType: {
       type: String,
@@ -269,6 +324,13 @@ const productSchema = new mongoose.Schema(
 
     // For CUSTOM_DYNAMIC mode - product's own pricing config
     pricingConfig: productPricingConfigSchema,
+
+    // Phase 4: optional hot-swap policy override for this product
+    hotSwapPolicyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "HotSwapPolicy",
+      default: null
+    },
 
     // For STATIC_PRICE mode - fixed price
     staticPrice: {
@@ -360,6 +422,8 @@ productSchema.index({ isActive: 1 });
 productSchema.index({ isFeatured: 1 });
 productSchema.index({ calculatedPrice: 1 });
 productSchema.index({ categoryHierarchyPath: 1 });
+productSchema.index({ homeBox: 1 });
+productSchema.index({ homeBoxNumber: 1 });
 // Compound indexes for common query patterns
 productSchema.index({ isActive: 1, metalType: 1, pricingMode: 1 });
 productSchema.index({ categoryId: 1, isActive: 1 });

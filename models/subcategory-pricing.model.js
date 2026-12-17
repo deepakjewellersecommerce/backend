@@ -164,6 +164,60 @@ const subcategoryPricingSchema = new mongoose.Schema(
     affectedProductsCount: {
       type: Number,
       default: 0
+    },
+
+    // --- Phase 4: Pricing configurator ---
+    pricingMode: {
+      type: String,
+      enum: ["SUBCATEGORY_DYNAMIC", "WEIGHT_BAND_SLAB", "STATIC_PRICE"],
+      default: "SUBCATEGORY_DYNAMIC"
+    },
+    // Metal rate source policy
+    ratePolicy: {
+      source: { type: String, enum: ["AUTO", "MANUAL"], default: "AUTO" },
+      manualRatePerGram: { type: Number, default: null, min: 0 },
+      rateLockMinutes: { type: Number, default: null, min: 0 },
+      confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      confirmedAt: { type: Date, default: null }
+    },
+    // Fixed MRP for STATIC_PRICE mode
+    fixedMrp: { type: Number, default: null, min: 0 },
+    // Weight-band slabs for WEIGHT_BAND_SLAB mode
+    weightBands: [
+      {
+        minGrams: { type: Number, required: true, min: 0 },
+        maxGrams: { type: Number, required: true, min: 0 },
+        ratePerGram: { type: Number, required: true, min: 0 },
+        makingChargeMode: {
+          type: String,
+          enum: ["PERCENT_OF_METAL", "FIXED"],
+          default: "PERCENT_OF_METAL"
+        },
+        makingChargeValue: { type: Number, default: 0, min: 0 },
+        wastagePercent: { type: Number, default: 0, min: 0 },
+        flatAddOn: { type: Number, default: 0, min: 0 },
+        label: { type: String, trim: true }
+      }
+    ],
+    // Rounding rule
+    rounding: {
+      mode: {
+        type: String,
+        enum: ["NEAREST_RUPEE", "UP_TO_RUPEE", "NONE"],
+        default: "NEAREST_RUPEE"
+      },
+      confirmed: { type: Boolean, default: false }
+    },
+    // Confirmation checklist for defaults
+    confirmedDefaults: {
+      makingCharges: { type: Boolean, default: false },
+      wastage: { type: Boolean, default: false },
+      gst: { type: Boolean, default: false },
+      rateSource: { type: Boolean, default: false },
+      weightBands: { type: Boolean, default: false },
+      rounding: { type: Boolean, default: false },
+      confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+      confirmedAt: { type: Date, default: null }
     }
   },
   {
@@ -567,6 +621,229 @@ subcategoryPricingSchema.statics.updateAffectedCount = async function (
   await this.updateOne({ subcategoryId }, { affectedProductsCount: count });
 
   return count;
+};
+
+/**
+ * Phase 4: Validate weight bands.
+ * Rules: minGrams < maxGrams, non-negative rates, sorted ascending, no overlaps.
+ * Throws an error with statusCode 400 and code "VALIDATION_ERROR" on failure.
+ */
+subcategoryPricingSchema.statics.validateWeightBands = function (bands) {
+  const errors = [];
+  if (!Array.isArray(bands)) {
+    throw Object.assign(new Error("weightBands must be an array"), {
+      statusCode: 400,
+      code: "VALIDATION_ERROR"
+    });
+  }
+
+  let prevMax = null;
+  for (let i = 0; i < bands.length; i++) {
+    const b = bands[i];
+    if (b.minGrams == null || b.maxGrams == null) {
+      errors.push(`Band ${i + 1}: minGrams and maxGrams are required`);
+      continue;
+    }
+    if (b.minGrams >= b.maxGrams) {
+      errors.push(`Band ${i + 1} ("${b.label || ""}"): minGrams must be less than maxGrams`);
+    }
+    if (b.ratePerGram == null || b.ratePerGram < 0) {
+      errors.push(`Band ${i + 1}: ratePerGram must be a non-negative number`);
+    }
+    if (prevMax !== null && b.minGrams < prevMax) {
+      errors.push(
+        `Band ${i + 1} ("${b.label || ""}"): overlaps with previous band (${b.minGrams}g < previous max ${prevMax}g)`
+      );
+    }
+    prevMax = b.maxGrams;
+  }
+
+  // Check sorted ascending by minGrams
+  const sorted = [...bands].filter((b) => b.minGrams != null && b.maxGrams != null).sort(
+    (a, b) => a.minGrams - b.minGrams
+  );
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].minGrams < sorted[i - 1].minGrams) {
+      errors.push("Weight bands must be sorted by minGrams ascending");
+      break;
+    }
+  }
+
+  if (errors.length > 0) {
+    const err = Object.assign(new Error(errors.join("; ")), {
+      statusCode: 400,
+      code: "VALIDATION_ERROR"
+    });
+    throw err;
+  }
+
+  return true;
+};
+
+// Reject overlapping / invalid weight bands on save.
+subcategoryPricingSchema.pre("validate", function (next) {
+  if (this.weightBands && this.weightBands.length > 0) {
+    try {
+      this.constructor.validateWeightBands(this.weightBands);
+    } catch (err) {
+      return next(err);
+    }
+  }
+  next();
+});
+
+function applyRounding(value, mode) {
+  switch (mode) {
+    case "NEAREST_RUPEE":
+      return Math.round(value);
+    case "UP_TO_RUPEE":
+      return Math.ceil(value);
+    case "NONE":
+    default:
+      return value;
+  }
+}
+
+/**
+ * Phase 4: Compute a sample price for a given weight across the three pricing modes.
+ */
+subcategoryPricingSchema.statics.computeSamplePrice = function (
+  { netWeightGrams, metalRatePerGram, mode, config = {} } = {}
+) {
+  const makingChargePercent =
+    config.makingChargePercent != null ? config.makingChargePercent : 15;
+  const wastagePercent = config.wastagePercent != null ? config.wastagePercent : 5;
+  const gstPercent = config.gstPercent != null ? config.gstPercent : 3;
+  const roundingMode = (config.rounding && config.rounding.mode) || "NEAREST_RUPEE";
+
+  const weight = Number(netWeightGrams);
+  const rate = Number(metalRatePerGram);
+
+  let metalCost = 0;
+  let makingCharge = 0;
+  let wastage = 0;
+  let band = null;
+
+  if (mode === "STATIC_PRICE") {
+    const total = applyRounding(config.fixedMrp || 0, roundingMode);
+    return {
+      mode,
+      metalCost: 0,
+      makingCharge: 0,
+      wastage: 0,
+      gst: 0,
+      flatAddOn: 0,
+      total,
+      band: null,
+      rounding: roundingMode
+    };
+  }
+
+  if (mode === "WEIGHT_BAND_SLAB") {
+    const bands = config.weightBands || [];
+    band = bands.find((b) => weight >= b.minGrams && weight <= b.maxGrams);
+    if (!band) {
+      throw Object.assign(
+        new Error(`No weight band covers ${weight}g`),
+        { statusCode: 400, code: "NO_MATCHING_BAND" }
+      );
+    }
+    metalCost = weight * band.ratePerGram;
+    if (band.makingChargeMode === "PERCENT_OF_METAL") {
+      makingCharge = (metalCost * (band.makingChargeValue || 0)) / 100;
+    } else {
+      makingCharge = band.makingChargeValue || 0;
+    }
+    wastage = (metalCost * (band.wastagePercent || 0)) / 100;
+  } else {
+    // SUBCATEGORY_DYNAMIC
+    metalCost = weight * rate;
+    makingCharge = (metalCost * makingChargePercent) / 100;
+    wastage = (metalCost * wastagePercent) / 100;
+  }
+
+  const flatAddOn = band ? (band.flatAddOn || 0) : 0;
+  const subtotal = metalCost + makingCharge + wastage + flatAddOn;
+  const gst = (subtotal * gstPercent) / 100;
+  const total = applyRounding(subtotal + gst, roundingMode);
+
+  return {
+    mode,
+    metalCost,
+    makingCharge,
+    wastage,
+    gst,
+    flatAddOn,
+    total,
+    band,
+    rounding: roundingMode
+  };
+};
+
+/**
+ * Phase 4: Impact preview — affected product count + before/after sample.
+ */
+subcategoryPricingSchema.statics.computeImpactPreview = async function ({
+  subcategoryId,
+  netWeightGrams = 10,
+  metalRatePerGram = 6000,
+  newConfig = {}
+} = {}) {
+  const Subcategory = mongoose.model("Subcategory");
+  const Product = mongoose.model("Product");
+
+  const subcategory = await Subcategory.findById(subcategoryId);
+  if (!subcategory) {
+    throw Object.assign(new Error("Subcategory not found"), {
+      statusCode: 404,
+      code: "NOT_FOUND"
+    });
+  }
+
+  const ancestorIds = [subcategoryId, ...(subcategory.ancestorPath || [])];
+
+  // Subcategories whose effective pricing comes from this node (self or descendants that inherit)
+  const inheriting = await Subcategory.find({
+    $or: [
+      { _id: subcategoryId },
+      { ancestorPath: subcategoryId, hasPricingConfig: false }
+    ]
+  });
+  const subcategoryIds = inheriting.map((s) => s._id);
+
+  const affectedCount = await Product.countDocuments({
+    subcategoryId: { $in: subcategoryIds },
+    pricingMode: "SUBCATEGORY_DYNAMIC"
+  });
+
+  const current = await this.findOne({
+    subcategoryId: { $in: subcategoryIds }
+  });
+
+  const beforeSample = current
+    ? this.computeSamplePrice({
+        netWeightGrams,
+        metalRatePerGram,
+        mode: current.pricingMode || "SUBCATEGORY_DYNAMIC",
+        config: current
+      })
+    : { mode: "SUBCATEGORY_DYNAMIC", total: 0 };
+
+  const afterSample = this.computeSamplePrice({
+    netWeightGrams,
+    metalRatePerGram,
+    mode: newConfig.pricingMode || "SUBCATEGORY_DYNAMIC",
+    config: newConfig
+  });
+
+  return {
+    subcategoryId,
+    affectedCount,
+    beforeSample,
+    afterSample,
+    sampleWeightGrams: netWeightGrams,
+    sampleMetalRatePerGram: metalRatePerGram
+  };
 };
 
 const SubcategoryPricing = mongoose.model(

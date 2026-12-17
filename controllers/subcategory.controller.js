@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const Subcategory = require("../models/subcategory");
 const ProductCategory = require("../models/product_category.model");
@@ -77,7 +78,7 @@ module.exports.getAllSubCategory = catchAsync(async (req, res) => {
   
   // Search by name
   if (search) {
-    filter.name = { $regex: search, $options: 'i' };
+    filter.name = { $regex: escapeRegex(search), $options: 'i' };
   }
 
   const subcategories = await buildPaginatedSortedFilteredQuery(

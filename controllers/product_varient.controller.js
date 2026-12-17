@@ -56,6 +56,11 @@ module.exports.addProductVariation = catchAsync(async (req, res, next) => {
     req.body.imageUrls = uploadedUrls;
   }
 
+  if (["grossWeight", "netWeight"].some((field) => req.body[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: req.body.weightCaptureId, operatorId: req.admin?._id, entityType: "ProductVariant" });
+    req.body.weightCaptureId = capture?._id || null;
+    req.body.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
   const variant = await productVariation.create(req.body);
 
   // Calculate price for dynamic pricing variants
@@ -66,6 +71,32 @@ module.exports.addProductVariation = catchAsync(async (req, res, next) => {
       console.error("Error calculating variant price:", error.message);
       // Continue without failing - price calculation can be retried
     }
+  }
+
+  // Q13 — inherit the home box from the product (or an explicit boxNumber)
+  // and post an INITIAL_PLACEMENT movement for any initial stock.
+  try {
+    const { Product } = require("../models/product.model");
+    const product = await Product.findById(variant.productId);
+    const boxNumber =
+      req.body.boxNumber !== undefined && req.body.boxNumber !== null
+        ? req.body.boxNumber
+        : product && product.homeBoxNumber;
+    if (product && boxNumber) {
+      const warehouseService = require("../services/warehouse.service");
+      await warehouseService.assignVariantHomeBox({
+        product,
+        variant,
+        boxNumber,
+        quantity: Number(variant.stock) || 0,
+        actorId: req.admin ? req.admin._id : req.user ? req.user._id : null,
+      });
+    }
+  } catch (placementError) {
+    console.error(
+      "Variant initial placement failed (non-blocking):",
+      placementError.message
+    );
   }
 
   res.status(201).json({
@@ -105,6 +136,11 @@ module.exports.updateProductVariation = catchAsync(async (req, res, next) => {
     req.body.imageUrls = [...existing, ...uploadedUrls];
   }
 
+  if (["grossWeight", "netWeight"].some((field) => req.body[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: req.body.weightCaptureId, operatorId: req.admin?._id, entityType: "ProductVariant", entityId: req.params.id });
+    req.body.weightCaptureId = capture?._id || null;
+    req.body.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
   const variant = await productVariation
     .findByIdAndUpdate(req.params.id, req.body, {
       new: true,

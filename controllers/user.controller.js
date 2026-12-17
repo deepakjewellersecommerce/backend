@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const User = mongoose.model("User");
 const User_Cart = mongoose.model("User_Cart");
@@ -437,8 +438,8 @@ module.exports.allusers_get = async (req, res) => {
     const filter = {};
     if (search) {
       filter.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
+        { name: { $regex: escapeRegex(search), $options: "i" } },
+        { email: { $regex: escapeRegex(search), $options: "i" } },
       ];
     }
 

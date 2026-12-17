@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const { errorRes, successRes, internalServerError } = require("../utility");
 const Coupon = require("../models/coupon.model");
@@ -118,7 +119,7 @@ module.exports.getAllCoupons_get = catchAsync(async (req, res) => {
   if (isActive !== undefined) filter.isActive = isActive === 'true';
   if (couponType) filter.couponType = couponType;
   if (search) {
-    filter.couponCode = { $regex: search, $options: 'i' };
+    filter.couponCode = { $regex: escapeRegex(search), $options: 'i' };
   }
 
   if (normalizedStatus === "ACTIVE") {
@@ -209,7 +210,7 @@ module.exports.getParticularCoupon_get = catchAsync(async (req, res) => {
   const { code } = req.params;
   
   const coupon = await Coupon.findOne({ 
-    couponCode: { $regex: new RegExp(`^${code}$`, "i") } // Fixed: use couponCode, not code
+    couponCode: { $regex: new RegExp(`^${escapeRegex(code)}$`, "i") } // Fixed: use couponCode, not code
   });
   
   if (!coupon) {

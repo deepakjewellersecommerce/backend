@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const { RfidTag, RFID_STATUS } = require("../models/rfid-tag.model");
 const { Product } = require("../models/product.model");
 const productVariation = require("../models/product_varient");
@@ -92,7 +93,7 @@ module.exports.getTagsByProduct = catchAsync(async (req, res) => {
   const filter = { product: productId };
   if (variantId) filter.variant = variantId;
   if (status) filter.status = status;
-  if (search) filter.rfidCode = { $regex: search, $options: "i" };
+  if (search) filter.rfidCode = { $regex: escapeRegex(search), $options: "i" };
 
   const pageNum = parseInt(page);
   const limitNum = Math.min(parseInt(limit) || 50, 100);

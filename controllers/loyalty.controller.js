@@ -1,8 +1,11 @@
 const UserLoyalty = require("../models/user-loyalty.model");
 const LoyaltyProgram = require("../models/loyalty-program.model");
-const User = require("../models/user.model");
+const { User } = require("../models/user.model");
 const { successRes, errorRes, internalServerError } = require("../utility");
 const catchAsync = require("../utility/catch-async");
+
+// Escape user input so it matches literally inside a RegExp / $regex.
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Get user's loyalty details
 module.exports.getUserLoyalty = catchAsync(async (req, res) => {
@@ -219,18 +222,25 @@ module.exports.getAllUsersLoyalty = catchAsync(async (req, res) => {
     const sort = {};
     sort[sortBy] = sortOrder === "desc" ? -1 : 1;
 
-    if (tier) {
-      filter["currentTier.name"] = new RegExp(`^${tier}$`, "i");
+    // The admin UI sends "all" / "" for "no filter"; a literal tier named "all" does not exist.
+    const tierName = String(tier).trim();
+    if (tierName && tierName.toLowerCase() !== "all") {
+      filter["currentTier.name"] = new RegExp(`^${escapeRegex(tierName)}$`, "i");
     }
 
-    if (minPoints !== undefined || maxPoints !== undefined) {
+    // Empty or non-numeric bounds are ignored; never build filter.totalPoints = {} (Mongoose cast error).
+    const toPointBound = (value) => {
+      const text = String(value ?? "").trim();
+      if (!text) return undefined;
+      const number = Number(text);
+      return Number.isFinite(number) ? number : undefined;
+    };
+    const minBound = toPointBound(minPoints);
+    const maxBound = toPointBound(maxPoints);
+    if (minBound !== undefined || maxBound !== undefined) {
       filter.totalPoints = {};
-      if (minPoints !== undefined && minPoints !== "") {
-        filter.totalPoints.$gte = Number(minPoints);
-      }
-      if (maxPoints !== undefined && maxPoints !== "") {
-        filter.totalPoints.$lte = Number(maxPoints);
-      }
+      if (minBound !== undefined) filter.totalPoints.$gte = minBound;
+      if (maxBound !== undefined) filter.totalPoints.$lte = maxBound;
     }
 
     if (hasRedeemed === "yes") {
@@ -242,11 +252,13 @@ module.exports.getAllUsersLoyalty = catchAsync(async (req, res) => {
     }
 
     if (search) {
+      const pattern = escapeRegex(search);
       const matchingUserIds = await User.find({
         $or: [
-          { name: { $regex: search, $options: "i" } },
-          { email: { $regex: search, $options: "i" } },
-          { phoneNumber: { $regex: search, $options: "i" } },
+          { name: { $regex: pattern, $options: "i" } },
+          { email: { $regex: pattern, $options: "i" } },
+          // User.phoneNumber is a Number, so $regex cannot apply to it; match its text form instead.
+          { $expr: { $regexMatch: { input: { $toString: "$phoneNumber" }, regex: pattern, options: "i" } } },
         ],
       }).distinct("_id");
 

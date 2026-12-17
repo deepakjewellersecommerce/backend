@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 /**
  * Subcategory Controller V2
  * Handles Level 5+ subcategories with recursive nesting and pricing
@@ -212,7 +213,7 @@ module.exports.getAllSubcategories = catchAsync(async (req, res) => {
       query.hasPricingConfig = hasPricingConfig === "true";
     }
     if (search) {
-      query.name = { $regex: search, $options: "i" };
+      query.name = { $regex: escapeRegex(search), $options: "i" };
     }
 
     const [subcategories, total] = await Promise.all([

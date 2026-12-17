@@ -4,7 +4,7 @@
   "description": "DJ - Jewellery E-commerce platform",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "vitest run",
     "start": "node local-server.js",
     "dev": "nodemon index.js",
     "backfill:blog-banner-status": "node scripts/backfill-blog-banner-status.js",
@@ -36,10 +36,12 @@
     "node-cron": "^3.0.3",
     "nodemailer": "^8.0.1",
     "nodemon": "^3.1.10",
+    "otplib": "^12.0.1",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.14.0",
+    "qrcode": "^1.5.4",
     "querystring": "^0.2.1",
     "razorpay": "^2.8.6",
     "shortid": "^2.2.16",
@@ -48,5 +50,10 @@
     "xlsx": "^0.18.5",
     "zod": "^3.22.4",
     "zod-validation-error": "^3.0.0"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.0.0",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
   }
 }

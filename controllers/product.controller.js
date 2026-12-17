@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const asynchandler = require("express-async-handler");
 const {
@@ -130,6 +131,11 @@ module.exports.addProduct_post = catchAsync(async (req, res) => {
       : [];
   }
 
+  if (["grossWeight", "netWeight"].some((field) => productData[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: productData.weightCaptureId, operatorId: req.admin?._id, entityType: "Product", entityId: undefined });
+    productData.weightCaptureId = capture?._id || null;
+    productData.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
   const product = new Product(productData);
 
   try {
@@ -143,6 +149,25 @@ module.exports.addProduct_post = catchAsync(async (req, res) => {
     } else {
       // Calculate and set price based on pricing mode
       await savedProd.calculatePrice();
+
+      // Q13 — resolve/create BOX{boxNumber}, store the home box and post an
+      // INITIAL_PLACEMENT movement into it.
+      if (productData.boxNumber) {
+        try {
+          const warehouseService = require("../services/warehouse.service");
+          await warehouseService.assignCatalogHomeBox({
+            product: savedProd,
+            boxNumber: productData.boxNumber,
+            quantity: 1,
+            actorId: req.admin ? req.admin._id : req.user ? req.user._id : null,
+          });
+        } catch (placementError) {
+          console.error(
+            "Initial catalogue placement failed (non-blocking):",
+            placementError.message
+          );
+        }
+      }
 
       const result = await Product.findById(savedProd._id).select("-__v");
       return successRes(res, {
@@ -236,7 +261,7 @@ const bulkAddProducts = catchAsync(async function (products) {
             color_name: String(color).toLowerCase(),
             hexcode:
               namedColors.find((e) =>
-                e.name.toLowerCase().match(new RegExp(`^${String(color).toLowerCase()}`))
+                e.name.toLowerCase().match(new RegExp(`^${escapeRegex(String(color).toLowerCase())}`))
               )?.hex || "#ffffff",
             slug: String(color).toUpperCase(),
           };
@@ -355,11 +380,17 @@ module.exports.editProduct_post = catchAsync(async (req, res) => {
 
   const product = await Product.findById(productId);
   if (!product) return errorRes(res, 400, "Product not found.");
+  if (["grossWeight", "netWeight"].some((field) => productData[field] !== undefined)) {
+    const capture = await require("../services/hardware.service").consumeWeightCapture({ weightCaptureId: productData.weightCaptureId, operatorId: req.admin?._id, entityType: "Product", entityId: product._id });
+    productData.weightCaptureId = capture?._id || null;
+    productData.weightSource = capture ? capture.manualOverride ? "MANUAL_OVERRIDE" : "SCALE" : null;
+  }
 
   // Only allow updating safe fields — never overwrite identity/hierarchy fields
   const allowedEditFields = [
     'productTitle', 'productSlug', 'productDescription', 'careHandling',
     'grossWeight', 'netWeight',
+    'weightCaptureId', 'weightSource',
     'pricingMode', 'staticPrice', 'salePrice',
     'isActive', 'isFeatured',
     'productImageUrl', 'seoTitle', 'seoDescription',
@@ -395,7 +426,7 @@ module.exports.allProducts_get = catchAsync(async (req, res) => {
   const filter = {};
 
   if (search) {
-    filter.productTitle = { $regex: search, $options: "i" };
+    filter.productTitle = { $regex: escapeRegex(search), $options: "i" };
   }
 
   if (!isAdmin) {
@@ -655,8 +686,8 @@ module.exports.searchProduct = async (req, res) => {
   const queryObject = {};
   console.log(query);
   if (query) {
-    queryObject.displayName = { $regex: query, $options: "i" };
-    queryObject.product_subCategory = { $regex: query, $options: "i" };
+    const pattern = { $regex: escapeRegex(query), $options: "i" };
+    queryObject.$or = [{ productTitle: pattern }, { skuNo: pattern }];
   }
   try {
     const findProduct = await Product.find(queryObject);
@@ -675,7 +706,8 @@ module.exports.prodct_search_get = async (req, res) => {
     const { query } = req.query;
     const queryObject = {};
     if (query) {
-      queryObject.displayName = { $regex: query, $options: "i" };
+      const pattern = { $regex: escapeRegex(query), $options: "i" };
+      queryObject.$or = [{ productTitle: pattern }, { skuNo: pattern }];
     }
     const findProduct = await Product.find(queryObject).limit(5);
     if (findProduct) {

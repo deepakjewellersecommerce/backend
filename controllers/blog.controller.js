@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utility/escape-regex");
 const mongoose = require("mongoose");
 const Blog = mongoose.model("Blog");
 const {
@@ -67,9 +68,9 @@ module.exports.getAllBlogs_get = catchAsync(async (req, res) => {
 
   if (search) {
     filter.$or = [
-      { title: { $regex: search, $options: "i" } },
-      { content: { $regex: search, $options: "i" } },
-      { slug: { $regex: search, $options: "i" } },
+      { title: { $regex: escapeRegex(search), $options: "i" } },
+      { content: { $regex: escapeRegex(search), $options: "i" } },
+      { slug: { $regex: escapeRegex(search), $options: "i" } },
     ];
   }
 
