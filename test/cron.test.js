@@ -160,9 +160,9 @@ test("non-throwing callers still update the groups that exist", async () => {
   assert.deepStrictEqual(saves, [["mcx_silver", 90], ["mcx_platinum", 3000]]);
 });
 
-test("silver: saved first, then every other price is deactivated", async () => {
+test("silver: saved first, then only older prices are deactivated", async () => {
   await run();
-  assert.deepStrictEqual(events, [["save"], ["deactivate", { isActive: true, _id: { $ne: silverDocId } }]]);
+  assert.deepStrictEqual(events, [["save"], ["deactivate", { isActive: true, _id: { $lt: silverDocId } }]]);
 });
 
 test("silver: a failed save leaves the current price active", async (t) => {

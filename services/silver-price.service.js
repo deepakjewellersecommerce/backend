@@ -94,9 +94,9 @@ class SilverPriceService {
         lastUpdated: new Date()
       });
       const saved = await silverPrice.save();
-      // Deactivate previous prices
+      // Older ones only, so two overlapping saves cannot deactivate each other
       await SilverPrice.updateMany(
-        { isActive: true, _id: { $ne: saved._id } },
+        { isActive: true, _id: { $lt: saved._id } },
         { isActive: false }
       );
       return saved;
