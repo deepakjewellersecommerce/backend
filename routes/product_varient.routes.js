@@ -8,6 +8,7 @@ const upload = require("../middlewares/Multer");
 
 router.post(
   "/product-variant/add",
+  requireAdminLogin,
   upload.array("images", 5),
   validate(addproductVariantSchema),
   productVariationController.addProductVariation
@@ -15,6 +16,7 @@ router.post(
 
 router.put(
   "/product-variant/update/:id",
+  requireAdminLogin,
   upload.array("images", 5),
   validate(addproductVariantSchema),
   validateObjectId('id'),
@@ -23,6 +25,7 @@ router.put(
 
 router.delete(
   "/product-variant/delete/:id",
+  requireAdminLogin,
   validateObjectId('id'),
   productVariationController.deleteProductVariation
 );

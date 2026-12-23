@@ -5,6 +5,7 @@ const {
   incrementSequence,
   getSubcategorySequences,
 } = require("../controllers/product-sequence.controller");
+const { requireAdminLogin } = require("../middlewares/requireLogin");
 
 /**
  * GET /api/product-sequence/next-sku?subcategoryId=xxx&boxNumber=1
@@ -16,9 +17,9 @@ router.get("/next-sku", getNextSKU);
 /**
  * POST /api/product-sequence/increment
  * Increment the product sequence for a subcategory and box
- * Called internally after successful product creation
+ * Admin login required
  */
-router.post("/increment", incrementSequence);
+router.post("/increment", requireAdminLogin, incrementSequence);
 
 /**
  * GET /api/product-sequence/:subcategoryId

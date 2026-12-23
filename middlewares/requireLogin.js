@@ -25,6 +25,7 @@ module.exports.requireAdminLogin = (req, res, next) => {
     Admin.findById(_id)
       .select("-password -__v")
       .then((admindata) => {
+        if (!admindata) return errorRes(res, 401, "Unauthorized access.");
         req.admin = admindata;
         next();
       })
