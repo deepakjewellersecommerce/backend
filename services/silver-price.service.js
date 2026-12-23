@@ -8,63 +8,13 @@ class SilverPriceService {
     this.apiKey = process.env.SILVER_API_KEY || "YOUR_API_KEY_HERE";
     this.updateInterval = 1000 * 60 * 60 * 24; // 24 hours
     
-    // Debug environment variables
-    console.log('Silver API Config:');
-    console.log('- API URL:', this.apiUrl);
-    console.log('- API Key:', this.apiKey ? this.apiKey.substring(0, 8) + '...' : 'NOT SET');
-    
     // To set manually, leave apiUrl/apiKey blank and only use saveSilverPrice
   }
 
-  // Fetch current silver price from external API
+  // Provider price, or the last known one if the provider fails
   async fetchCurrentSilverPrice() {
-    // Uses https://metalpriceapi.com/ (free tier available)
-    // Sign up at https://metalpriceapi.com/ to get your API key
-    // Set SILVER_API_URL and SILVER_API_KEY in your .env file
     try {
-      if (!this.apiUrl || !this.apiKey || this.apiKey === "YOUR_API_KEY_HERE") {
-        throw new Error("Silver price API URL or key not set. Set SILVER_API_URL and SILVER_API_KEY in your environment.");
-      }
-      // Use INR as base and XAG as currency for silver price in INR per troy ounce
-      const response = await axios.get(this.apiUrl, {
-        params: {
-          api_key: this.apiKey,
-          base: 'INR',
-          currencies: 'XAG', // Silver symbol
-        }
-      });
-
-      // Log the response for debugging
-      console.log('Silver price API response:', JSON.stringify(response.data, null, 2));
-
-      if (response.data && response.data.success && response.data.rates) {
-        let pricePerOunceINR;
-        
-        // Handle different response structures based on base currency
-        if (response.data.rates.INRXAG) {
-          // When base=INR, we get INRXAG which is INR per troy ounce
-          pricePerOunceINR = response.data.rates.INRXAG;
-        } else if (response.data.rates.XAG) {
-          // Fallback: XAG rate (convert if needed)
-          pricePerOunceINR = 1 / response.data.rates.XAG;
-        } else {
-          throw new Error("No silver rate found in API response");
-        }
-        
-        // Convert from troy ounce to gram (1 troy ounce = 31.1035 grams)
-        const pricePerGramINR = pricePerOunceINR / 31.1035;
-        
-        console.log(`Silver price calculation: ${pricePerOunceINR} INR/oz → ${pricePerGramINR} INR/gram`);
-        
-        return {
-          pricePerGram: Math.round(pricePerGramINR * 100) / 100, // Round to 2 decimal places
-          currency: 'INR',
-          source: 'metalpriceapi'
-        };
-      }
-      
-      console.error('Invalid API response structure:', response.data);
-      throw new Error("Invalid API response - missing rates.XAG");
+      return await this.fetchFromApi();
     } catch (error) {
       console.error("Error fetching silver price:", error.message);
       if (error.response) {
@@ -76,24 +26,80 @@ class SilverPriceService {
     }
   }
 
+  // Fetch current silver price from external API. Throws on any failure.
+  async fetchFromApi() {
+    // Uses https://metalpriceapi.com/ (free tier available)
+    // Sign up at https://metalpriceapi.com/ to get your API key
+    // Set SILVER_API_URL and SILVER_API_KEY in your .env file
+    if (!this.apiUrl || !this.apiKey || this.apiKey === "YOUR_API_KEY_HERE") {
+      throw new Error("Silver price API URL or key not set. Set SILVER_API_URL and SILVER_API_KEY in your environment.");
+    }
+    // Use INR as base and XAG as currency for silver price in INR per troy ounce
+    const response = await axios.get(this.apiUrl, {
+      params: {
+        api_key: this.apiKey,
+        base: 'INR',
+        currencies: 'XAG', // Silver symbol
+      },
+      timeout: 15000
+    });
+
+    // Log the response for debugging
+    console.log('Silver price API response:', JSON.stringify(response.data, null, 2));
+
+    if (response.data && response.data.success && response.data.rates) {
+      let pricePerOunceINR;
+
+      // Handle different response structures based on base currency
+      if (response.data.rates.INRXAG) {
+        // When base=INR, we get INRXAG which is INR per troy ounce
+        pricePerOunceINR = response.data.rates.INRXAG;
+      } else if (response.data.rates.XAG) {
+        // Fallback: XAG rate (convert if needed)
+        pricePerOunceINR = 1 / response.data.rates.XAG;
+      } else {
+        throw new Error("No silver rate found in API response");
+      }
+
+      // Convert from troy ounce to gram (1 troy ounce = 31.1035 grams)
+      const pricePerGramINR = pricePerOunceINR / 31.1035;
+
+      console.log(`Silver price calculation: ${pricePerOunceINR} INR/oz → ${pricePerGramINR} INR/gram`);
+
+      if (!Number.isFinite(pricePerGramINR) || pricePerGramINR <= 0) {
+        throw new Error("Invalid silver price from API");
+      }
+
+      return {
+        pricePerGram: Math.round(pricePerGramINR * 100) / 100, // Round to 2 decimal places
+        currency: 'INR',
+        source: 'metalpriceapi'
+      };
+    }
+
+    console.error('Invalid API response structure:', response.data);
+    throw new Error("Invalid API response - missing rates.XAG");
+  }
+
   // Save silver price to database
   async saveSilverPrice(priceData) {
     try {
       if (!priceData.pricePerGram) {
         throw new Error("pricePerGram is required to save silver price");
       }
-      // Deactivate previous prices
-      await SilverPrice.updateMany(
-        { isActive: true },
-        { isActive: false }
-      );
-      // Save new price
+      // Save new price first, so a failed save leaves the current one active
       const silverPrice = new SilverPrice({
         ...priceData,
         isActive: true,
         lastUpdated: new Date()
       });
-      return await silverPrice.save();
+      const saved = await silverPrice.save();
+      // Deactivate previous prices
+      await SilverPrice.updateMany(
+        { isActive: true, _id: { $ne: saved._id } },
+        { isActive: false }
+      );
+      return saved;
     } catch (error) {
       console.error("Error saving silver price:", error.message);
       throw error;
