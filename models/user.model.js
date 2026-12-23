@@ -27,7 +27,10 @@ const UserSchema = mongoose.Schema(
     },
     phoneNumber: {
       type: Number,
-      required: true,
+      // Firebase accounts may have no verified phone.
+      required: function requiredPhone() {
+        return !this.firebaseUid;
+      },
     },
     // For Firebase-authenticated users, we won't store a password.
     password: {

@@ -7,15 +7,11 @@ const JWT_SECRET_ADMIN = process.env.JWT_SECRET_ADMIN;
 const JWT_SECRET_USER = process.env.JWT_SECRET_USER;
 
 module.exports.requireAdminLogin = (req, res, next) => {
-  let token = req.cookies.admin_token;
+  const authHeader = req.headers.authorization;
+  let token = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : undefined;
 
-  // Also check Authorization header if cookie not present
-  if (!token && req.headers.authorization) {
-    const authHeader = req.headers.authorization;
-    if (authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7);
-    }
-  }
+  // CSRF: the cookie is SameSite=None, so another site can send it. Reads only.
+  if (!token && ["GET", "HEAD"].includes(req.method)) token = req.cookies.admin_token;
 
   if (!token) return errorRes(res, 401, "Unauthorized access.");
 
@@ -48,13 +44,13 @@ module.exports.addUser = (req, res, next) => {
 
 module.exports.requireUserLogin = (req, res, next) => {
   const token = req.cookies.user_token;
-  console.log(token);
   jwt.verify(token, JWT_SECRET_USER, (err, payload) => {
     if (err) return errorRes(res, 401, "Unauthorized access.");
     const { _id } = payload;
     User.findById(_id)
       .select("-password -__v")
       .then((userData) => {
+        if (!userData) return errorRes(res, 401, "Unauthorized access.");
         req.user = userData;
         next();
       })
