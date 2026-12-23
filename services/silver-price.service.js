@@ -7,23 +7,10 @@ class SilverPriceService {
     this.apiUrl = process.env.SILVER_API_URL || "https://api.metalpriceapi.com/v1/latest";
     this.apiKey = process.env.SILVER_API_KEY || "YOUR_API_KEY_HERE";
     this.updateInterval = 1000 * 60 * 60 * 24; // 24 hours
+    this.retryCooldown = 1000 * 60 * 5; // after a failed fetch
+    this.retryAfter = 0;
     
     // To set manually, leave apiUrl/apiKey blank and only use saveSilverPrice
-  }
-
-  // Provider price, or the last known one if the provider fails
-  async fetchCurrentSilverPrice() {
-    try {
-      return await this.fetchFromApi();
-    } catch (error) {
-      console.error("Error fetching silver price:", error.message);
-      if (error.response) {
-        console.error("API Response Status:", error.response.status);
-        console.error("API Response Data:", error.response.data);
-      }
-      // Return last known price if API fails
-      return await this.getLastKnownPrice();
-    }
   }
 
   // Fetch current silver price from external API. Throws on any failure.
@@ -106,57 +93,37 @@ class SilverPriceService {
     }
   }
 
-  // Get current active silver price
+  // Stored price, refreshed when stale. If the provider fails, the stored price is returned
+  // unsaved; with none stored, this throws. A made-up price is never returned or saved.
   async getCurrentSilverPrice() {
     try {
-      const currentPrice = await SilverPrice.findOne({ isActive: true })
+      // "default" rows are the old built-in 80, which used to be saved
+      const stored = await SilverPrice.findOne({ source: { $ne: "default" } })
         .sort({ lastUpdated: -1 });
 
-      if (!currentPrice || this.isPriceStale(currentPrice.lastUpdated)) {
-        // Fetch new price if no active price or price is stale
-        const newPriceData = await this.fetchCurrentSilverPrice();
-        return await this.saveSilverPrice(newPriceData);
+      if (stored && !this.isPriceStale(stored.lastUpdated)) return stored;
+
+      if (Date.now() >= this.retryAfter) {
+        let fresh;
+        try {
+          fresh = await this.fetchFromApi();
+        } catch (error) {
+          this.retryAfter = Date.now() + this.retryCooldown;
+          // Never log the whole error: the request config holds the API key
+          console.error("Error fetching silver price:", error.message);
+          if (error.response) {
+            console.error("API Response Status:", error.response.status);
+            console.error("API Response Data:", error.response.data);
+          }
+        }
+        if (fresh) return await this.saveSilverPrice(fresh);
       }
 
-      return currentPrice;
+      if (stored) return stored;
+      throw new Error("Silver price unavailable: no stored price and the provider failed");
     } catch (error) {
       console.error("Error getting current silver price:", error.message);
       throw error;
-    }
-  }
-
-  // Get last known price (fallback)
-  async getLastKnownPrice() {
-    try {
-      const last = await SilverPrice.findOne().sort({ lastUpdated: -1 });
-      if (last && last.pricePerGram) {
-        console.log('Using last known price from database:', last.pricePerGram);
-        // Return plain object, not Mongoose document
-        return {
-          pricePerGram: last.pricePerGram,
-          currency: last.currency || 'INR',
-          source: last.source || 'database',
-          lastUpdated: last.lastUpdated || new Date()
-        };
-      }
-      // fallback with valid pricePerGram
-      console.log('No valid price in database, using default fallback price');
-      return {
-        pricePerGram: 80, // Default price in INR
-        currency: 'INR',
-        source: 'default',
-        lastUpdated: new Date()
-      };
-    } catch (error) {
-      console.error("Error getting last known price:", error.message);
-      // Return default price if all else fails
-      console.log('Database error, using emergency fallback price');
-      return {
-        pricePerGram: 80, // Default price in INR
-        currency: 'INR',
-        source: 'default',
-        lastUpdated: new Date()
-      };
     }
   }
 
@@ -205,7 +172,7 @@ class SilverPriceService {
     setInterval(async () => {
       try {
         console.log("Updating silver prices automatically...");
-        const newPriceData = await this.fetchCurrentSilverPrice();
+        const newPriceData = await this.fetchFromApi();
         await this.saveSilverPrice(newPriceData);
         console.log("Silver price updated successfully");
       } catch (error) {

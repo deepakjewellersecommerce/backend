@@ -5,7 +5,7 @@ const silverPriceService = require('../services/silver-price.service');
 cron.schedule('0 6 * * *', async () => {
   try {
     console.log('[CRON] Fetching and updating silver price...');
-    const priceData = await silverPriceService.fetchCurrentSilverPrice();
+    const priceData = await silverPriceService.fetchFromApi();
     await silverPriceService.saveSilverPrice(priceData);
     console.log('[CRON] Silver price updated successfully.');
   } catch (error) {

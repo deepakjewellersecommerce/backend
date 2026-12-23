@@ -126,13 +126,12 @@ test("good provider data: connects, saves the MCX prices, 200", async () => {
   assert.deepStrictEqual(saves, [["mcx_gold", 7000], ["mcx_silver", 90], ["mcx_platinum", 3000], ["silver", 100]]);
 });
 
-test("other callers: fetchMCXPrices does not throw, silver keeps its fallback", async () => {
+test("other callers: fetchMCXPrices does not throw, silver with no stored price does", async () => {
   metals = silver = new Error("provider down");
   const { fetchMCXPrices } = require("../jobs/fetch-mcx-prices");
   await fetchMCXPrices(new Date()); // node-cron passes the tick time
   assert.deepStrictEqual(saves, []);
-  const price = await require("../services/silver-price.service").fetchCurrentSilverPrice();
-  assert.strictEqual(price.source, "default");
+  await assert.rejects(require("../services/silver-price.service").getCurrentSilverPrice(), /unavailable/);
 });
 
 test("a missing metal group fails before any metal is saved", async () => {

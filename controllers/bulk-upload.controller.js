@@ -224,18 +224,15 @@ async function createProductFromData(data) {
   let calculatedPrice = 0;
   let priceBreakdown = {};
   
+  // No catch: without a silver price the row must fail, not be saved at 0
   if (data.silverWeight && parseFloat(data.silverWeight) > 0) {
-    try {
-      const priceCalc = await silverPriceService.calculateDynamicPrice(
-        parseFloat(data.silverWeight),
-        parseFloat(data.laborPercentage) || 0,
-        parseFloat(data.gst) || 18
-      );
-      calculatedPrice = priceCalc.finalPrice;
-      priceBreakdown = priceCalc.breakdown;
-    } catch (error) {
-      console.warn("Could not calculate dynamic price:", error.message);
-    }
+    const priceCalc = await silverPriceService.calculateDynamicPrice(
+      parseFloat(data.silverWeight),
+      parseFloat(data.laborPercentage) || 0,
+      parseFloat(data.gst) || 18
+    );
+    calculatedPrice = priceCalc.finalPrice;
+    priceBreakdown = priceCalc.breakdown;
   }
 
   // Create product
