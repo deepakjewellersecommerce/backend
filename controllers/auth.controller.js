@@ -20,63 +20,6 @@ const JWT_SECRET_ADMIN = process.env.JWT_SECRET_ADMIN;
 const JWT_SECRET_USER = process.env.JWT_SECRET_USER;
 const { ensureFirebaseAdmin } = require("../services/firebase-admin");
 
-module.exports.adminSignup_post = catchAsync(async (req, res) => {
-  const { name, email, password } = req.body;
-
-  if (!name || !email || !password)
-    return errorRes(res, 400, "All fields are required.");
-
-  try {
-    const savedUser = await User.findOne({ email });
-    if (savedUser)
-      return errorRes(res, 400, "Use different email for admin account.");
-  } catch (err) {
-    console.log(err);
-  }
-
-  Admin.findOne({ email })
-    .then((savedAdmin) => {
-      if (savedAdmin) return errorRes(res, 400, "Admin already exist.");
-      else {
-        bcrypt.genSalt(10, (err, salt) => {
-          if (err)
-            return errorRes(
-              res,
-              400,
-              "Internal server error. Please try again."
-            );
-
-          bcrypt
-            .hash(password, salt)
-            .then((hashedPass) => {
-              const admin = new Admin({
-                name,
-                email,
-                password: hashedPass,
-              });
-              admin
-                .save()
-                .then((admin) => {
-                  const { _id, name, email } = admin;
-                  const token = jwt.sign(
-                    { _id, role: "admin" },
-                    JWT_SECRET_ADMIN
-                  );
-
-                  return successRes(res, {
-                    admin: { _id, name, email, token },
-                    message: "Admin added successfully.",
-                  });
-                })
-                .catch((err) => internalServerError(res, err));
-            })
-            .catch((err) => internalServerError(res, err));
-        });
-      }
-    })
-    .catch((err) => internalServerError(res, err));
-});
-
 module.exports.adminSignin_post = async (req, res) => {
   const { email, password } = req.body;
 
