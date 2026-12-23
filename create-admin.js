@@ -35,8 +35,9 @@ const createAdmin = async () => {
   await mongoose.connect(process.env.MONGO_URI);
 
   if (await Admin.findOne({ email })) {
-    console.log("Admin already exists; nothing was changed.");
-    return;
+    throw new Error(
+      "An admin with this email already exists and its password was not changed. Check that the account is yours."
+    );
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
