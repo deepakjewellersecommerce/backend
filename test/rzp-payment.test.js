@@ -34,16 +34,18 @@ let saved, payment, variant, cartCleared;
 model("User").findById = () => ({ select: async () => ({ _id: ME }) });
 model("User_Cart").findOne = async () => ({ save: async () => (cartCleared = true) });
 Order.init = async () => {};
-Order.findOne = async (f) =>
-  saved.find(
-    (o) =>
-      (f.razorpayPaymentId && o.razorpayPaymentId === f.razorpayPaymentId) ||
-      (f.$or || []).some((c) =>
-        c.razorpayPaymentId
-          ? o.razorpayPaymentId === c.razorpayPaymentId
-          : o.cc_orderId === c.cc_orderId && o.payment_status !== "FAILED"
-      )
-  ) || null;
+const get = (o, path) => path.split(".").reduce((v, k) => v?.[k], o);
+const matches = (o, f) =>
+  Object.entries(f).every(([k, c]) => {
+    if (k === "$or") return c.some((x) => matches(o, x));
+    const v = get(o, k);
+    if (c && c.$ne !== undefined) return v !== c.$ne;
+    if (c && c.$exists !== undefined) return (v !== undefined) === c.$exists;
+    return v === c;
+  });
+Order.findOne = async (f) => saved.find((o) => matches(o, f)) || null;
+Order.updateMany = async (f, update) =>
+  saved.filter((o) => matches(o, f)).forEach((o) => Object.assign(o, update));
 Order.create = async (data) => {
   saved.push(data);
   return { ...data, populate: async () => {} };
@@ -184,7 +186,42 @@ test("another product's variant, a missing one or an unpriced one is refused", a
     ownVariant({ calculatedPrice: 0, calculatePrice: async () => {} }),
   ]) {
     variant = v;
+    saved = [];
     assert.strictEqual((await verify(withVariant)).status, 500);
-    assert.strictEqual(saved.length, 0);
+    assert.strictEqual(saved.filter((o) => o.payment_status === "COMPLETE").length, 0);
   }
+});
+
+test("a payment is recorded even when the order cannot be built", async () => {
+  variant = null;
+  assert.strictEqual((await verify(withVariant)).status, 500);
+  assert.strictEqual(saved.length, 1);
+  assert.strictEqual(saved[0].payment_status, "PENDING");
+  assert.strictEqual(saved[0].paymentGatewayResponse.paymentId, "pay_1");
+});
+
+test("retrying after capture completes the order and closes the review record", async () => {
+  payment.status = "authorized";
+  await verify();
+  await verify();
+  assert.strictEqual(saved.length, 1);
+  payment.status = "captured";
+  assert.strictEqual((await verify()).status, 200);
+  assert.deepStrictEqual(saved.map((o) => o.payment_status), ["FAILED", "COMPLETE"]);
+  assert.strictEqual((await verify()).status, 409);
+});
+
+for (const [name, extra] of [
+  ["a null variant", { products: [{ product: PRODUCT, quantity: 2, variant: null }] }],
+  ["an empty variant", { products: [{ product: PRODUCT, quantity: 2, variant: "" }] }],
+]) {
+  test(`${name} is accepted`, async () => {
+    assert.strictEqual((await verify(extra)).status, 200);
+  });
+}
+
+test("the whole shipping address is kept", async () => {
+  const shippingAddress = { name: "A", phone: "1", city: "C", state: "S", address: "x", pincode: "400001" };
+  assert.strictEqual((await verify({ shippingAddress })).status, 200);
+  assert.deepStrictEqual(saved[0].shippingAddress, shippingAddress);
 });

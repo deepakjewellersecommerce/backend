@@ -8,14 +8,17 @@ const ObjectIdSchema = z
 const ProductItemSchema = z.object({
   product: ObjectIdSchema,
   quantity: z.number(),
-  variant: ObjectIdSchema.optional(),
+  variant: ObjectIdSchema.nullish().or(z.literal("")),
 });
 
 // Shipping address for an order
-const ShippingAddressSchema = z.object({
-  address: z.string().optional(),
-  pincode: z.number().optional(),
-});
+// passthrough: name, phone, city and state must survive validation.
+const ShippingAddressSchema = z
+  .object({
+    address: z.string().optional(),
+    pincode: z.union([z.number(), z.string()]).optional(),
+  })
+  .passthrough();
 
 // Enums for payment mode, payment status, and order status
 const PaymentModeEnum = z.enum(["COD", "ONLINE"]);

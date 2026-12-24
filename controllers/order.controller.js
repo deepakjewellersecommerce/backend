@@ -769,7 +769,12 @@ module.exports.rzpPaymentVerification = async (req, res) => {
     const used = await User_Order.findOne({
       $or: [
         { razorpayPaymentId },
-        { cc_orderId: orderCreationId, payment_status: { $ne: "FAILED" } },
+        {
+          cc_orderId: orderCreationId,
+          payment_status: { $ne: "FAILED" },
+          // A record still awaiting review may be retried.
+          "paymentGatewayResponse.paymentId": { $exists: false },
+        },
       ],
     });
     if (used) return errorRes(res, 409, "This payment has already been used.");
@@ -810,7 +815,24 @@ module.exports.rzpPaymentVerification = async (req, res) => {
 
     await User_Order.init().catch((err) => console.error("Order index build failed:", err.message));
 
-    const order = await User_Order.createWithSnapshots(orderData, {
+    const gatewayResponse = {
+      paymentId: razorpayPaymentId,
+      amount: payment.amount,
+      currency: payment.currency,
+      status: payment.status,
+    };
+    const review = {
+      cc_orderId: orderCreationId,
+      payment_status: "PENDING",
+      "paymentGatewayResponse.paymentId": razorpayPaymentId,
+    };
+    const unverified = () =>
+      errorRes(res, 400, "Payment could not be verified. Please contact support.");
+    // A retry that still cannot complete must not pile up records.
+    const underReview = await User_Order.findOne(review);
+    if (underReview && payment.status !== "captured") return unverified();
+
+    const createOrder = () => User_Order.createWithSnapshots(orderData, {
       capDiscount: true,
       settle: (grandTotal) =>
         paidFor(grandTotal)
@@ -818,18 +840,32 @@ module.exports.rzpPaymentVerification = async (req, res) => {
           : {
               // Kept for manual review; never dropped.
               payment_status: "PENDING",
-              paymentGatewayResponse: {
-                paymentId: razorpayPaymentId,
-                amount: payment.amount,
-                currency: payment.currency,
-                status: payment.status,
-              },
+              paymentGatewayResponse: gatewayResponse,
             },
     });
+
+    let order;
+    try {
+      order = await createOrder();
+    } catch (error) {
+      // The customer has paid: keep a record even if the order cannot be built.
+      if (error.code !== 11000 && !underReview) {
+        await User_Order.create({
+          buyer: userId,
+          shippingAddress,
+          payment_mode: "ONLINE",
+          payment_status: "PENDING",
+          cc_orderId: orderCreationId,
+          paymentGatewayResponse: { ...gatewayResponse, items: cartItems, error: error.message },
+        }).catch(() => console.error("Unrecorded Razorpay payment:", razorpayPaymentId));
+      }
+      throw error;
+    }
     if (order.payment_status !== "COMPLETE") {
       console.warn("Razorpay payment needs review:", razorpayPaymentId);
-      return errorRes(res, 400, "Payment could not be verified. Please contact support.");
+      return unverified();
     }
+    await User_Order.updateMany(review, { payment_status: "FAILED" });
 
     // Empty cart
     const cart = await User_Cart.findOne({ user: userId });
