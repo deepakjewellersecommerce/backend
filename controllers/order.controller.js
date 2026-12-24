@@ -849,14 +849,22 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       order = await createOrder();
     } catch (error) {
       // The customer has paid: keep a record even if the order cannot be built.
-      if (error.code !== 11000 && !underReview) {
+      // Not for a second use of the payment: that one already has its order.
+      if (!error.keyPattern?.razorpayPaymentId && !underReview) {
         await User_Order.create({
+          // Its own number, so a numbering collision cannot block this save too.
+          orderNumber: `REVIEW-${razorpayPaymentId}`,
           buyer: userId,
-          shippingAddress,
           payment_mode: "ONLINE",
           payment_status: "PENDING",
           cc_orderId: orderCreationId,
-          paymentGatewayResponse: { ...gatewayResponse, items: cartItems, error: error.message },
+          // The address is kept raw: a bad pincode must not fail this save.
+          paymentGatewayResponse: {
+            ...gatewayResponse,
+            items: cartItems,
+            shippingAddress,
+            error: error.message,
+          },
         }).catch(() => console.error("Unrecorded Razorpay payment:", razorpayPaymentId));
       }
       throw error;

@@ -225,3 +225,29 @@ test("the whole shipping address is kept", async () => {
   assert.strictEqual((await verify({ shippingAddress })).status, 200);
   assert.deepStrictEqual(saved[0].shippingAddress, shippingAddress);
 });
+
+// The mocks skip the schema, so check the review record against the real one.
+const assertStorable = (record) =>
+  assert.strictEqual(new Order(record).validateSync(), undefined);
+
+test("an order-number collision still records the payment", async (t) => {
+  let calls = 0;
+  const create = Order.create;
+  t.after(() => (Order.create = create));
+  Order.create = async (data) => {
+    if (calls++ === 0)
+      throw Object.assign(new Error("E11000"), { code: 11000, keyPattern: { orderNumber: 1 } });
+    return create(data);
+  };
+  assert.strictEqual((await verify()).status, 500);
+  assert.strictEqual(saved.length, 1);
+  assert.strictEqual(saved[0].orderNumber, "REVIEW-pay_1");
+  assertStorable(saved[0]);
+});
+
+test("the review record is storable whatever the address holds", async () => {
+  variant = null;
+  await verify({ ...withVariant, shippingAddress: { pincode: "abc" } });
+  assertStorable(saved[0]);
+  assert.strictEqual(saved[0].paymentGatewayResponse.shippingAddress.pincode, "abc");
+});
