@@ -370,3 +370,40 @@ test("a payment on an older order with no payment id is logged", async () => {
   assert.strictEqual((await verify()).status, 409);
   assert.strictEqual(logged("pay_1"), 1);
 });
+
+test("a failed first lookup still logs the payment id", async () => {
+  const findOne = Order.findOne;
+  onTestFinished(() => (Order.findOne = findOne));
+  Order.findOne = async () => {
+    throw new Error("db down");
+  };
+  const logged = captureLogs();
+  assert.strictEqual((await verify()).status, 500);
+  assert.strictEqual(logged("pay_1"), 1);
+});
+
+test("failing to close the review record does not fail a paid order", async () => {
+  const updateMany = Order.updateMany;
+  onTestFinished(() => (Order.updateMany = updateMany));
+  Order.updateMany = async () => {
+    throw new Error("db down");
+  };
+  const logged = captureLogs();
+  assert.strictEqual((await verify()).status, 200);
+  assert.strictEqual(cartCleared, true);
+  assert.strictEqual(logged("pay_1"), 1);
+});
+
+test("failing to load the order details does not fail a paid order", async () => {
+  const create = Order.create;
+  onTestFinished(() => (Order.create = create));
+  Order.create = async (data) => ({
+    ...(await create(data)),
+    populate: async () => {
+      throw new Error("db down");
+    },
+  });
+  const logged = captureLogs();
+  assert.strictEqual((await verify()).status, 200);
+  assert.strictEqual(logged("pay_1"), 1);
+});

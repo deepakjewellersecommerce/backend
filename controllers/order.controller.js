@@ -885,10 +885,12 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       console.warn("Razorpay payment needs review:", razorpayPaymentId);
       return unverified();
     }
-    await User_Order.updateMany(review, { payment_status: "FAILED" });
+    // The order is recorded: from here a failure is logged, never returned.
+    await User_Order.updateMany(review, { payment_status: "FAILED" }).catch((err) =>
+      console.error("Paid Razorpay order still has an open review record:", razorpayPaymentId, err.message)
+    );
 
     // Empty cart
-    // The order is recorded; a cart failure must not fail it.
     try {
       const cart = await User_Cart.findOne({ userId });
       if (cart) {
@@ -918,7 +920,7 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       { path: "buyer", select: "_id displayName email" },
       { path: "products.product" },
       { path: "coupon_applied" },
-    ]);
+    ]).catch((err) => console.error("Razorpay order populate failed:", razorpayPaymentId, err.message));
 
     return successRes(res, {
       order,
@@ -930,6 +932,8 @@ module.exports.rzpPaymentVerification = async (req, res) => {
     // Two verifications racing: the unique index lets one through.
     if (error.code === 11000 && error.keyPattern?.razorpayPaymentId)
       return errorRes(res, 409, "This payment has already been used.");
+    // The customer may have paid: leave the id to look the payment up by.
+    console.error("Razorpay verification failed:", req.body.razorpayPaymentId);
     internalServerError(res, error);
   }
 };
