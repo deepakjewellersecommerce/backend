@@ -55,6 +55,23 @@ const placeOrderValidation = z.object({
   body: OrderSchema,
 });
 
+// COD: only the cart is checked, so other fields real clients send pass through.
+const QuantitySchema = z
+  .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+  .pipe(z.number().int().positive());
+
+const codOrderValidation = z.object({
+  body: z
+    .object({
+      // An empty or missing list is left to the controller's "Cart is empty."
+      products: z
+        .array(ProductItemSchema.extend({ quantity: QuantitySchema }).passthrough())
+        .nullish(),
+    })
+    .passthrough(),
+});
+
 module.exports = {
   placeOrderValidation,
+  codOrderValidation,
 };

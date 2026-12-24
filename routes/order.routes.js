@@ -5,7 +5,7 @@ const {
   requireAdminLogin,
 } = require("../middlewares/requireLogin");
 const validate = require("../validation/validate");
-const { placeOrderValidation } = require("../validation/order");
+const { placeOrderValidation, codOrderValidation } = require("../validation/order");
 const router = express.Router();
 // CCAvenue bodies are not JSON; read them whole, whatever the content type says.
 const rawBody = express.text({ type: () => true, limit: "32kb" });
@@ -13,6 +13,7 @@ const rawBody = express.text({ type: () => true, limit: "32kb" });
 router.post(
   "/user/order/place",
   requireUserLogin,
+  validate(codOrderValidation),
   orderController.placeOrder_post
 );
 

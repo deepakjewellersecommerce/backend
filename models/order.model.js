@@ -332,7 +332,7 @@ OrderSchema.pre("save", async function (next) {
  */
 OrderSchema.statics.createWithSnapshots = async function (
   orderData,
-  { capDiscount = false, settle } = {}
+  { capDiscount = false, shippingFor, settle } = {}
 ) {
   const { Product } = require("./product.model");
   const ProductVariant = require("./product_varient");
@@ -427,7 +427,9 @@ OrderSchema.statics.createWithSnapshots = async function (
       coupon ? coupon.calculateDiscount(subtotal) : 0
     );
   }
-  const shippingAmount = orderData.shippingAmount || 0;
+  const shippingAmount = shippingFor
+    ? await shippingFor(subtotal)
+    : orderData.shippingAmount || 0;
   const taxAmount = orderData.taxAmount || 0;
   const grandTotal = subtotal - discountAmount + shippingAmount + taxAmount;
 
@@ -449,7 +451,7 @@ OrderSchema.statics.createWithSnapshots = async function (
     taxAmount,
     grandTotal,
     // Payment fields that depend on the total worked out here.
-    ...settle?.(grandTotal),
+    ...(await settle?.(grandTotal)),
     statusHistory: [
       {
         status: "PLACED",

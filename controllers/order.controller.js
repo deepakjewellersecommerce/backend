@@ -16,6 +16,7 @@ const qs = require("querystring");
 const ccav = require("../utility/ccavutil");
 const catchAsync = require("../utility/catch-async");
 const ProductVariant = require("../models/product_varient");
+const Constant = require("../models/constant.model");
 const { buildPaginatedSortedFilteredQuery } = require("../utility/mogoose");
 const { addProductUpdateNotification } = require("./notification.controller");
 const { startOfDayIST, endOfDayIST } = require("../utility/date");
@@ -23,33 +24,41 @@ require("dotenv").config();
 
 const HIGH_VALUE_THRESHOLD = 200000; // ₹2,00,000 — must match pan.controller.js
 
+// Constant values are admin-typed strings; anything but a non-negative number is unset.
+const toAmount = (value) => {
+  const n = Number(value?.trim() || NaN);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+const codShipping = async (subtotal) => {
+  const constants = await Constant.find({
+    name: { $in: ["purchase-threshold", "shipping-charges"] },
+  });
+  const amountOf = (name) => toAmount(constants.find((c) => c.name === name)?.value);
+  const threshold = amountOf("purchase-threshold");
+  if (threshold !== null && subtotal >= threshold) return 0;
+  const charges = amountOf("shipping-charges");
+  if (charges === null) console.warn("shipping-charges is missing or invalid; charging no shipping.");
+  return charges ?? 0;
+};
+
+const refuse = (status, message) => {
+  throw Object.assign(new Error(message), { refusalStatus: status });
+};
+
 module.exports.placeOrder_post = catchAsync(async (req, res) => {
-  const { products, shippingAddress, payment_mode, payment_status,
-          coupon_applied, discountAmount, shippingAmount, taxAmount,
-          grandTotal } = req.body;
+  const { products, shippingAddress, payment_mode,
+          coupon_applied, taxAmount } = req.body;
   const { _id: userId } = req.user;
+
+  // Strings would concatenate into grandTotal, negatives would lower it.
+  if (taxAmount != null && taxAmount !== "" && !(Number.isFinite(taxAmount) && taxAmount >= 0))
+    return errorRes(res, 400, "Invalid order amounts.");
+  if (coupon_applied && !mongoose.isObjectIdOrHexString(coupon_applied))
+    return errorRes(res, 400, "Invalid coupon.");
 
   if (!products || products.length === 0)
     return errorRes(res, 400, "Cart is empty.");
-
-  // ── High-value order checks ───────────────────────────────────────────────
-  // grandTotal is sent by the frontend; we re-verify it below after snapshot.
-  // This pre-check gives the user an early, clear error before we do DB work.
-  const declaredTotal = Number(grandTotal) || 0;
-
-  if (declaredTotal > HIGH_VALUE_THRESHOLD) {
-    const buyer = await User.findById(userId).select("pan");
-
-    // Rule 1: PAN must be verified for any order above ₹2L
-    if (!buyer?.pan?.verified) {
-      return errorRes(res, 403, "PAN_VERIFICATION_REQUIRED");
-    }
-
-    // Rule 2: COD cannot exceed ₹2L — remainder must be paid online
-    if (payment_mode === "COD") {
-      return errorRes(res, 400, "COD_LIMIT_EXCEEDED");
-    }
-  }
 
   // ── Payment lock: ONLINE orders must not be placed via this endpoint ─────
   // ONLINE orders are created only after payment is verified through the
@@ -66,17 +75,33 @@ module.exports.placeOrder_post = catchAsync(async (req, res) => {
     variantId: item.variant || null
   }));
 
-  const order = await User_Order.createWithSnapshots({
-    cartItems,
-    buyer: userId,
-    shippingAddress,
-    payment_mode: "COD",
-    payment_status: "PENDING",
-    coupon_applied,
-    discountAmount,
-    shippingAmount,
-    taxAmount
-  });
+  // Every order here is COD, so above the limit it is always refused.
+  const checkHighValue = async (grandTotal) => {
+    if (grandTotal <= HIGH_VALUE_THRESHOLD) return;
+    const buyer = await User.findById(userId).select("pan");
+    // Rule 1: PAN must be verified for any order above ₹2L
+    if (!buyer?.pan?.verified) refuse(403, "PAN_VERIFICATION_REQUIRED");
+    // Rule 2: COD cannot exceed ₹2L — remainder must be paid online
+    refuse(400, "COD_LIMIT_EXCEEDED");
+  };
+
+  let order;
+  try {
+    order = await User_Order.createWithSnapshots({
+      cartItems,
+      buyer: userId,
+      shippingAddress,
+      payment_mode: "COD",
+      payment_status: "PENDING",
+      coupon_applied,
+      // Capped to what the coupon gives, so this means "the coupon's full discount".
+      discountAmount: Infinity,
+      taxAmount
+    }, { capDiscount: true, shippingFor: codShipping, settle: checkHighValue });
+  } catch (error) {
+    if (!error.refusalStatus) throw error;
+    return errorRes(res, error.refusalStatus, error.message);
+  }
 
   return successRes(res, {
     message: "Order placed successfully.",
