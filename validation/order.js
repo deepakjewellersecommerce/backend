@@ -8,7 +8,7 @@ const ObjectIdSchema = z
 const ProductItemSchema = z.object({
   product: ObjectIdSchema,
   quantity: z.number(),
-  variant: ObjectIdSchema.optional().default(""),
+  variant: ObjectIdSchema.optional(),
 });
 
 // Shipping address for an order
@@ -37,6 +37,15 @@ const OrderSchema = z.object({
   order_status: OrderStatusEnum.default("PLACED"),
   cc_orderId: z.string().optional(),
   cc_bankRefNo: z.string().optional(),
+  // Zod drops unlisted keys, and req.body is replaced with the result.
+  orderCreationId: z.string().optional(),
+  razorpayPaymentId: z.string().optional(),
+  razorpayOrderId: z.string().optional(),
+  razorpaySignature: z.string().optional(),
+  // Checked in the controller: rejecting here would lose a payment already made.
+  discountAmount: z.any(),
+  shippingAmount: z.any(),
+  taxAmount: z.any(),
 });
 
 const placeOrderValidation = z.object({

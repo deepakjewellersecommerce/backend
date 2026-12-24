@@ -263,6 +263,8 @@ const OrderSchema = new mongoose.Schema(
     // Payment gateway references
     cc_orderId: String,
     cc_bankRefNo: String,
+    // Unique: one Razorpay payment pays for one order.
+    razorpayPaymentId: { type: String, unique: true, sparse: true },
     paymentGatewayResponse: {
       type: mongoose.Schema.Types.Mixed
     },
@@ -330,7 +332,7 @@ OrderSchema.pre("save", async function (next) {
  */
 OrderSchema.statics.createWithSnapshots = async function (
   orderData,
-  { capDiscount = false } = {}
+  { capDiscount = false, settle } = {}
 ) {
   const { Product } = require("./product.model");
   const ProductVariant = require("./product_varient");
@@ -356,13 +358,24 @@ OrderSchema.statics.createWithSnapshots = async function (
       await product.calculatePrice();
     }
 
-    const unitPrice = product.calculatedPrice;
+    // A variant has its own price and weights. It must belong to this product.
+    if (cartItem.variantId) {
+      if (!variant || String(variant.productId) !== String(product._id))
+        throw new Error(`Variant not found: ${cartItem.variantId}`);
+      if (!(variant.calculatedPrice > 0)) await variant.calculatePrice();
+      if (!(variant.calculatedPrice > 0))
+        throw new Error(`Variant has no price: ${cartItem.variantId}`);
+    }
+    const priced = variant || product;
+    const breakdown = priced.priceBreakdown || product.priceBreakdown;
+
+    const unitPrice = priced.calculatedPrice;
     const lineTotal = unitPrice * cartItem.quantity;
     subtotal += lineTotal;
 
     // Create snapshot from current product state
     const snapshot = {
-      components: product.priceBreakdown.components.map((c) => ({
+      components: breakdown.components.map((c) => ({
         componentKey: c.componentKey,
         componentName: c.componentName,
         value: c.value,
@@ -370,17 +383,17 @@ OrderSchema.statics.createWithSnapshots = async function (
         isVisible: c.isVisible
       })),
       metalType: product.metalType,
-      metalRate: product.priceBreakdown.metalRate,
-      metalCost: product.priceBreakdown.metalCost,
+      metalRate: breakdown.metalRate ?? 0,
+      metalCost: breakdown.metalCost ?? 0,
       gemstones: (variant?.gemstones || []).map((g) => ({
         name: g.customName || g.name,
         weight: g.weight,
         pricePerCarat: g.pricePerCarat,
         totalCost: g.totalCost
       })),
-      gemstoneCost: variant?.priceBreakdown?.gemstoneCost ?? product.priceBreakdown.gemstoneCost,
-      subtotal: product.priceBreakdown.subtotal,
-      totalPrice: product.priceBreakdown.totalPrice,
+      gemstoneCost: breakdown.gemstoneCost,
+      subtotal: breakdown.subtotal ?? unitPrice,
+      totalPrice: breakdown.totalPrice ?? unitPrice,
       snapshotAt: new Date()
     };
 
@@ -393,8 +406,8 @@ OrderSchema.statics.createWithSnapshots = async function (
       quantity: cartItem.quantity,
       price: unitPrice,
       lineTotal,
-      grossWeight: product.grossWeight,
-      netWeight: product.netWeight,
+      grossWeight: priced.grossWeight || product.grossWeight,
+      netWeight: priced.netWeight || product.netWeight,
       metalType: product.metalType,
       pricingModeAtOrder: product.pricingMode,
       priceBreakdownSnapshot: snapshot,
@@ -435,6 +448,8 @@ OrderSchema.statics.createWithSnapshots = async function (
     shippingAmount,
     taxAmount,
     grandTotal,
+    // Payment fields that depend on the total worked out here.
+    ...settle?.(grandTotal),
     statusHistory: [
       {
         status: "PLACED",

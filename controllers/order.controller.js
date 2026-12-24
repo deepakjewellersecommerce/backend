@@ -765,6 +765,15 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       return errorRes(res, 400, "Transaction not legit!.");
     }
 
+    // One order per payment and per Razorpay order (older orders only have the latter).
+    const used = await User_Order.findOne({
+      $or: [
+        { razorpayPaymentId },
+        { cc_orderId: orderCreationId, payment_status: { $ne: "FAILED" } },
+      ],
+    });
+    if (used) return errorRes(res, 409, "This payment has already been used.");
+
     // Map frontend products to cartItems
     const cartItems = (products || []).map((item) => ({
       productId: item.product,
@@ -772,18 +781,55 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       variantId: item.variant || null
     }));
 
-    const order = await User_Order.createWithSnapshots({
+    // A bad amount counts as 0, so it can only raise what must have been paid.
+    const amount = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
+    const orderData = {
       cartItems,
       buyer: userId,
       shippingAddress,
-      payment_mode: payment_mode || "ONLINE",
-      payment_status: "COMPLETE",
-      cc_orderId: razorpayOrderId,
+      payment_mode: "ONLINE",
+      cc_orderId: orderCreationId,
       coupon_applied,
-      discountAmount,
-      shippingAmount,
-      taxAmount,
+      discountAmount: amount(discountAmount),
+      shippingAmount: amount(shippingAmount),
+      taxAmount: amount(taxAmount),
+    };
+
+    // The signature does not cover the amount, so ask Razorpay what was paid.
+    let payment = {};
+    try {
+      payment = await razorpayInstance.payments.fetch(razorpayPaymentId);
+    } catch (err) {
+      console.error("Razorpay payment fetch failed:", razorpayPaymentId);
+    }
+    const paidFor = (grandTotal) =>
+      payment.status === "captured" &&
+      payment.order_id === orderCreationId &&
+      payment.currency === "INR" &&
+      payment.amount === toPaise(grandTotal);
+
+    await User_Order.init().catch((err) => console.error("Order index build failed:", err.message));
+
+    const order = await User_Order.createWithSnapshots(orderData, {
+      capDiscount: true,
+      settle: (grandTotal) =>
+        paidFor(grandTotal)
+          ? { payment_status: "COMPLETE", razorpayPaymentId }
+          : {
+              // Kept for manual review; never dropped.
+              payment_status: "PENDING",
+              paymentGatewayResponse: {
+                paymentId: razorpayPaymentId,
+                amount: payment.amount,
+                currency: payment.currency,
+                status: payment.status,
+              },
+            },
     });
+    if (order.payment_status !== "COMPLETE") {
+      console.warn("Razorpay payment needs review:", razorpayPaymentId);
+      return errorRes(res, 400, "Payment could not be verified. Please contact support.");
+    }
 
     // Empty cart
     const cart = await User_Cart.findOne({ user: userId });
@@ -820,6 +866,9 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       message: "Order placed successfully.",
     });
   } catch (error) {
+    // Two verifications racing: the unique index lets one through.
+    if (error.code === 11000 && error.keyPattern?.razorpayPaymentId)
+      return errorRes(res, 409, "This payment has already been used.");
     internalServerError(res, error);
   }
 };

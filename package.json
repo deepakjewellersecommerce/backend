@@ -4,7 +4,7 @@
   "description": "DJ - Jewellery E-commerce platform",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/hotfix-auth.test.js test/create-admin.test.js test/auth-hardening.test.js test/cron.test.js test/silver-price.test.js test/ccavenue-env.test.js test/ccavenue-payment.test.js",
+    "test": "node --test test/hotfix-auth.test.js test/create-admin.test.js test/auth-hardening.test.js test/cron.test.js test/silver-price.test.js test/ccavenue-env.test.js test/ccavenue-payment.test.js test/rzp-payment.test.js",
     "start": "node local-server.js",
     "dev": "nodemon index.js",
     "backfill:blog-banner-status": "node scripts/backfill-blog-banner-status.js",

@@ -1,0 +1,190 @@
+const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert");
+
+// The controller calls dotenv at load; never let a real .env (live database) in.
+require("dotenv").config = () => ({});
+Object.assign(process.env, {
+  RAZORPAY_KEY_ID: "rzp_test_fake",
+  RAZORPAY_KEY_SECRET: "FAKE_RZP_SECRET",
+  JWT_SECRET_USER: "FAKE_USER_SECRET",
+  JWT_SECRET_ADMIN: "FAKE_ADMIN_SECRET",
+});
+
+for (const m of ["admin", "user", "cart", "order", "product", "coupon", "notification"])
+  require(`../models/${m}.model`);
+
+const crypto = require("crypto");
+const express = require("express");
+const cookieParser = require("cookie-parser");
+const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
+const ProductVariant = require("../models/product_varient");
+const { razorpayInstance } = require("../utility");
+const router = require("../routes/order.routes");
+
+const model = (name) => mongoose.model(name);
+const Order = model("User_Order");
+const Product = model("Product");
+const id = () => String(new mongoose.Types.ObjectId());
+const ME = id();
+const PRODUCT = id();
+const VARIANT = id();
+
+let saved, payment, variant, cartCleared;
+model("User").findById = () => ({ select: async () => ({ _id: ME }) });
+model("User_Cart").findOne = async () => ({ save: async () => (cartCleared = true) });
+Order.init = async () => {};
+Order.findOne = async (f) =>
+  saved.find(
+    (o) =>
+      (f.razorpayPaymentId && o.razorpayPaymentId === f.razorpayPaymentId) ||
+      (f.$or || []).some((c) =>
+        c.razorpayPaymentId
+          ? o.razorpayPaymentId === c.razorpayPaymentId
+          : o.cc_orderId === c.cc_orderId && o.payment_status !== "FAILED"
+      )
+  ) || null;
+Order.create = async (data) => {
+  saved.push(data);
+  return { ...data, populate: async () => {} };
+};
+Product.findById = () => {
+  const product = {
+    _id: PRODUCT,
+    productTitle: "Ring",
+    calculatedPrice: 1000,
+    priceBreakdown: { lastCalculated: new Date(), components: [], metalRate: 1, metalCost: 1 },
+    save: async () => {},
+  };
+  return { populate: async () => product, then: (ok) => ok(product) };
+};
+ProductVariant.findById = async () => variant;
+razorpayInstance.payments.fetch = async () => {
+  if (!payment) throw new Error("gateway down");
+  return payment;
+};
+
+const app = express();
+app.use(express.json());
+app.use(cookieParser());
+app.use(router);
+let server;
+before(() => new Promise((resolve) => (server = app.listen(0, resolve))));
+after(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+beforeEach(() => {
+  saved = [];
+  cartCleared = false;
+  payment = { order_id: "order_1", amount: 200000, currency: "INR", status: "captured" };
+  variant = null;
+});
+
+const verify = (extra = {}, { paymentId = "pay_1", orderId = "order_1" } = {}) =>
+  fetch(`http://127.0.0.1:${server.address().port}/rzp/payment-verification`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: `user_token=${jwt.sign({ _id: ME }, "FAKE_USER_SECRET")}`,
+    },
+    body: JSON.stringify({
+      orderCreationId: orderId,
+      razorpayOrderId: orderId,
+      razorpayPaymentId: paymentId,
+      razorpaySignature: crypto
+        .createHmac("sha256", "FAKE_RZP_SECRET")
+        .update(`${orderId}|${paymentId}`)
+        .digest("hex"),
+      products: [{ product: PRODUCT, quantity: 2 }],
+      shippingAddress: { address: "x" },
+      payment_mode: "ONLINE",
+      payment_status: "COMPLETE",
+      ...extra,
+    }),
+    signal: AbortSignal.timeout(3000),
+  });
+
+const notPaid = async (res) => {
+  assert.strictEqual(res.status, 400);
+  assert.strictEqual(saved.length, 1);
+  assert.strictEqual(saved[0].payment_status, "PENDING");
+  assert.strictEqual(saved[0].razorpayPaymentId, undefined);
+  assert.strictEqual(saved[0].paymentGatewayResponse.paymentId, "pay_1");
+  assert.strictEqual(cartCleared, false);
+};
+
+test("a captured payment of the full total completes the order", async () => {
+  assert.strictEqual((await verify()).status, 200);
+  assert.strictEqual(saved[0].payment_status, "COMPLETE");
+  assert.strictEqual(saved[0].razorpayPaymentId, "pay_1");
+  assert.strictEqual(cartCleared, true);
+});
+
+for (const [name, change] of [
+  ["underpaid", { amount: 100 }],
+  ["wrong currency", { currency: "USD" }],
+  ["not captured", { status: "authorized" }],
+  ["another Razorpay order", { order_id: "order_9" }],
+]) {
+  test(`${name} is stored for review, not paid`, async () => {
+    Object.assign(payment, change);
+    await notPaid(await verify());
+  });
+}
+
+test("a gateway outage keeps the payment for review", async () => {
+  payment = null;
+  await notPaid(await verify());
+});
+
+test("inflated discount or negative shipping cannot lower the total", async () => {
+  payment.amount = 100;
+  await notPaid(await verify({ discountAmount: 1999, shippingAmount: -0 }));
+  saved = [];
+  await notPaid(await verify({ shippingAmount: -1999 }));
+});
+
+test("one payment, or one Razorpay order, makes one order", async () => {
+  await verify();
+  assert.strictEqual((await verify()).status, 409);
+  assert.strictEqual((await verify({}, { paymentId: "pay_2" })).status, 409);
+  assert.strictEqual(saved.length, 1);
+});
+
+test("an order paid before this change cannot be replayed", async () => {
+  saved.push({ cc_orderId: "order_1", payment_status: "COMPLETE" });
+  assert.strictEqual((await verify()).status, 409);
+});
+
+const ownVariant = (extra) => ({
+  _id: VARIANT,
+  productId: PRODUCT,
+  calculatedPrice: 5000,
+  grossWeight: 9,
+  netWeight: 8,
+  priceBreakdown: { components: [], metalRate: 2, metalCost: 16, subtotal: 5000, totalPrice: 5000 },
+  ...extra,
+});
+const withVariant = { products: [{ product: PRODUCT, quantity: 1, variant: VARIANT }] };
+
+test("a variant is charged its own price", async () => {
+  variant = ownVariant();
+  payment.amount = 500000;
+  assert.strictEqual((await verify(withVariant)).status, 200);
+  assert.strictEqual(saved[0].grandTotal, 5000);
+  assert.strictEqual(saved[0].items[0].netWeight, 8);
+});
+
+test("another product's variant, a missing one or an unpriced one is refused", async () => {
+  for (const v of [
+    ownVariant({ productId: id() }),
+    null,
+    ownVariant({ calculatedPrice: 0, calculatePrice: async () => {} }),
+  ]) {
+    variant = v;
+    assert.strictEqual((await verify(withVariant)).status, 500);
+    assert.strictEqual(saved.length, 0);
+  }
+});
