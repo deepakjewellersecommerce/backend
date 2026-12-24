@@ -129,6 +129,11 @@ describe("discount", () => {
     }
   });
 
+  test("an empty coupon means no coupon", async () => {
+    const order = await placed({ coupon_applied: "", discountAmount: 500 });
+    expect(order).toMatchObject({ discountAmount: 0, grandTotal: 2000 });
+  });
+
   test("a malformed coupon id is refused", async () => {
     await refused({ coupon_applied: "nope" }, 400, "Invalid coupon.");
   });

@@ -93,7 +93,7 @@ module.exports.placeOrder_post = catchAsync(async (req, res) => {
       shippingAddress,
       payment_mode: "COD",
       payment_status: "PENDING",
-      coupon_applied,
+      coupon_applied: coupon_applied || undefined,
       // Capped to what the coupon gives, so this means "the coupon's full discount".
       discountAmount: Infinity,
       taxAmount
