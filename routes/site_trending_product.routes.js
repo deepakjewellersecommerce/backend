@@ -6,7 +6,7 @@ const router = express.Router();
 
 router.post(
   "/admin/trending_product/add",
-  // requireAdminLogin,
+  requireAdminLogin,
   upload.fields([{ name: "image", maxCount: 5 }]),
 
   trendProductController.addTrendingProduct_post
