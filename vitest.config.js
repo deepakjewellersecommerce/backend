@@ -28,6 +28,8 @@ module.exports = {
     fileParallelism: false,
     env: {
       NODE_ENV: "test",
+      // Production runs in UTC; an IST laptop would hide server-timezone bugs.
+      TZ: "UTC",
       JWT_SECRET_ADMIN: "phase0-test-admin-secret",
       JWT_SECRET_USER: "phase0-test-user-secret",
     },
