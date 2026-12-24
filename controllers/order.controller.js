@@ -779,7 +779,12 @@ module.exports.rzpPaymentVerification = async (req, res) => {
         { cc_orderId: orderCreationId, payment_status: { $in: ["COMPLETE", "REFUNDED"] } },
       ],
     });
-    if (used) return errorRes(res, 409, "This payment has already been used.");
+    if (used) {
+      // A different payment on a used order is money a person has to refund.
+      if ((used.razorpayPaymentId || used.paymentGatewayResponse?.paymentId) !== razorpayPaymentId)
+        console.warn("Razorpay payment on a used order, check for refund:", razorpayPaymentId);
+      return errorRes(res, 409, "This payment has already been used.");
+    }
 
     // Map frontend products to cartItems
     const cartItems = (products || []).map((item) => ({
@@ -852,7 +857,8 @@ module.exports.rzpPaymentVerification = async (req, res) => {
     } catch (error) {
       // The customer has paid: keep a record even if the order cannot be built.
       // A parallel request may have completed it while this one failed.
-      if (await User_Order.findOne({ razorpayPaymentId }))
+      // A failed lookup must not stop the review record below.
+      if (await User_Order.findOne({ razorpayPaymentId }).catch(() => null))
         return errorRes(res, 409, "This payment has already been used.");
       // Not for a second use of the payment: that one already has its order.
       if (!error.keyPattern?.razorpayPaymentId && !underReview) {
@@ -881,10 +887,15 @@ module.exports.rzpPaymentVerification = async (req, res) => {
     await User_Order.updateMany(review, { payment_status: "FAILED" });
 
     // Empty cart
-    const cart = await User_Cart.findOne({ userId });
-    if (cart) {
-      cart.products = [];
-      await cart.save();
+    // The order is recorded; a cart failure must not fail it.
+    try {
+      const cart = await User_Cart.findOne({ userId });
+      if (cart) {
+        cart.products = [];
+        await cart.save();
+      }
+    } catch (err) {
+      console.error("Razorpay cart clear failed:", err.message);
     }
 
     // Update products' availability

@@ -281,3 +281,91 @@ test("losing a race for the order number leaves no false review record", async (
   assert.strictEqual((await verify()).status, 409);
   assert.strictEqual(saved.length, 1);
 });
+
+for (const step of ["findOne", "save"]) {
+  test(`a cart ${step} failure does not fail a paid order`, async (t) => {
+    const findCart = model("User_Cart").findOne;
+    const findProduct = Product.findById;
+    t.after(() => Object.assign(model("User_Cart"), { findOne: findCart }));
+    t.after(() => (Product.findById = findProduct));
+    const boom = async () => {
+      throw Object.assign(new Error("E11000 cart"), { code: 11000 });
+    };
+    model("User_Cart").findOne = step === "findOne" ? boom : async () => ({ save: boom });
+    let productSaves = 0;
+    Product.findById = () => {
+      const query = findProduct();
+      return { ...query, then: (ok) => query.then((p) => ok({ ...p, save: async () => productSaves++ })) };
+    };
+    const log = t.mock.method(console, "error", () => {});
+    assert.strictEqual((await verify()).status, 200);
+    assert.strictEqual(productSaves, 1);
+    assert.ok(log.mock.calls.some((c) => c.arguments.includes("E11000 cart")));
+  });
+}
+
+const failRecoveryLookup = (t) => {
+  const findOne = Order.findOne;
+  t.after(() => (Order.findOne = findOne));
+  // Only the lookup after a failed createOrder() filters on the payment id alone.
+  Order.findOne = async (f) => {
+    if (f.razorpayPaymentId) throw new Error("lookup down");
+    return findOne(f);
+  };
+};
+
+test("a failed recovery lookup still records the payment", async (t) => {
+  failRecoveryLookup(t);
+  assert.strictEqual((await verify(withVariant)).status, 500);
+  assert.strictEqual(saved.length, 1);
+  assert.strictEqual(saved[0].paymentGatewayResponse.paymentId, "pay_1");
+});
+
+test("with the database down the payment id is still logged", async (t) => {
+  failRecoveryLookup(t);
+  const create = Order.create;
+  t.after(() => (Order.create = create));
+  Order.create = async () => {
+    throw new Error("db down");
+  };
+  const log = t.mock.method(console, "error", () => {});
+  assert.strictEqual((await verify(withVariant)).status, 500);
+  assert.ok(
+    log.mock.calls.some(
+      (c) => c.arguments[0] === "Unrecorded Razorpay payment:" && c.arguments[1] === "pay_1"
+    )
+  );
+});
+
+const captureLogs = (t) => {
+  const logs = ["warn", "error"].map((m) => t.mock.method(console, m, () => {}));
+  return (paymentId) =>
+    logs.flatMap((l) => l.mock.calls).filter((c) => c.arguments.includes(paymentId)).length;
+};
+
+test("a second payment on a paid Razorpay order is logged for refund", async (t) => {
+  await verify();
+  const logged = captureLogs(t);
+  assert.strictEqual((await verify({}, { paymentId: "pay_2" })).status, 409);
+  assert.strictEqual(logged("pay_2"), 1);
+  assert.strictEqual(saved.length, 1);
+});
+
+for (const [name, record] of [
+  ["a completed order", { razorpayPaymentId: "pay_1" }],
+  ["a resolved review record", { paymentGatewayResponse: { paymentId: "pay_1" } }],
+]) {
+  test(`resubmitting the payment of ${name} is not logged`, async (t) => {
+    saved.push({ cc_orderId: "order_1", payment_status: "COMPLETE", ...record });
+    const logged = captureLogs(t);
+    assert.strictEqual((await verify()).status, 409);
+    assert.strictEqual(logged("pay_1"), 0);
+  });
+}
+
+test("a payment on an older order with no payment id is logged", async (t) => {
+  saved.push({ cc_orderId: "order_1", payment_status: "COMPLETE" });
+  const logged = captureLogs(t);
+  assert.strictEqual((await verify()).status, 409);
+  assert.strictEqual(logged("pay_1"), 1);
+});
