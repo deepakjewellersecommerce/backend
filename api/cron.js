@@ -1,11 +1,11 @@
-const { fetchMCXPrices } = require("./jobs/fetch-mcx-prices");
-const silverPriceService = require("./services/silver-price.service");
+const mongoose = require("mongoose");
+const { fetchMCXPrices } = require("../jobs/fetch-mcx-prices");
+const silverPriceService = require("../services/silver-price.service");
 
 module.exports = async (req, res) => {
   // Security check: Only allow Vercel's internal cron to trigger this
   // requires CRON_SECRET to be set in Vercel environment variables
-  if (process.env.NODE_ENV === "production" && 
-      req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ error: "Unauthorized" });
   }
 
@@ -13,10 +13,15 @@ module.exports = async (req, res) => {
 
   try {
     console.log("[CRON] Starting daily price updates...");
-    
+
+    // This function does not load index.js, so it has to connect itself.
+    if (mongoose.connection.readyState !== 1) {
+      await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 5000 });
+    }
+
     // 1. Fetch MCX Prices
     try {
-      await fetchMCXPrices();
+      await fetchMCXPrices({ throwOnError: true });
       results.mcx = "Success";
     } catch (err) {
       console.error("[CRON] MCX update failed:", err.message);
@@ -25,7 +30,7 @@ module.exports = async (req, res) => {
 
     // 2. Fetch Silver Prices
     try {
-      const priceData = await silverPriceService.fetchCurrentSilverPrice();
+      const priceData = await silverPriceService.fetchFromApi();
       await silverPriceService.saveSilverPrice(priceData);
       results.silver = "Success";
     } catch (err) {
@@ -33,7 +38,8 @@ module.exports = async (req, res) => {
       results.silver = `Failed: ${err.message}`;
     }
 
-    return res.status(200).json({
+    const failed = Object.values(results).some((result) => result !== "Success");
+    return res.status(failed ? 500 : 200).json({
       message: "Cron job executed",
       timestamp: new Date().toISOString(),
       results

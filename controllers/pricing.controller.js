@@ -80,7 +80,7 @@ module.exports.calculateProductPrice = catchAsync(async (req, res) => {
 // Admin: Force update silver price
 module.exports.forceUpdateSilverPrice = catchAsync(async (req, res) => {
   try {
-    const newPriceData = await silverPriceService.fetchCurrentSilverPrice();
+    const newPriceData = await silverPriceService.fetchFromApi();
     const savedPrice = await silverPriceService.saveSilverPrice(newPriceData);
     
     successRes(res, {
@@ -88,7 +88,7 @@ module.exports.forceUpdateSilverPrice = catchAsync(async (req, res) => {
       message: "Silver price updated successfully"
     });
   } catch (error) {
-    console.error("Error force updating silver price:", error);
+    console.error("Error force updating silver price:", error.message);
     internalServerError(res, "Error updating silver price");
   }
 });
