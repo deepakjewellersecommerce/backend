@@ -819,6 +819,9 @@ module.exports.bulkUpdatePricing = catchAsync(async (req, res) => {
       silverWeight: { $gt: 0 }
     });
 
+    // With no silver price every product would fail: report that instead of "updated 0"
+    if (products.length) await silverPriceService.getCurrentSilverPrice();
+
     let updatedCount = 0;
     const errors = [];
 

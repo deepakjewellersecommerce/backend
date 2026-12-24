@@ -647,7 +647,7 @@ module.exports.userSignin_post = async (req, res) => {
 
 // Verify Firebase ID token (from frontend phone OTP auth) and issue app JWT cookie
 module.exports.firebaseLogin_post = catchAsync(async (req, res) => {
-  const { idToken, displayName, email, phoneNumber, photoURL } = req.body || {};
+  const { idToken, displayName, photoURL } = req.body || {};
   if (!idToken) return errorRes(res, 400, "Missing Firebase ID token.");
 
   const admin = ensureFirebaseAdmin();
@@ -666,16 +666,19 @@ module.exports.firebaseLogin_post = catchAsync(async (req, res) => {
     return errorRes(res, 401, "Invalid or expired Firebase ID token.");
   }
 
-  const { uid, phone_number: firebasePhone, email: firebaseEmail, name } = decoded;
+  const { uid, name } = decoded;
+  // Only what Firebase verified: email or phone from the request body could name someone else's account.
+  const email = decoded.email_verified === true ? decoded.email?.toLowerCase() : undefined;
+  const phoneNumber = decoded.phone_number?.replace(/[^0-9]/g, "") || undefined;
 
   // Find or create our local user
   let user = await User.findOne({ firebaseUid: uid });
 
   if (!user) {
-    // Try to match by email or phone if present
+    // An empty phone would match every account without one, so only add what exists.
     const query = [];
-    if (firebaseEmail || email) query.push({ email: firebaseEmail || email });
-    if (firebasePhone || phoneNumber) query.push({ phoneNumber: (firebasePhone || phoneNumber || '').replace(/[^0-9]/g, '') });
+    if (email) query.push({ email });
+    if (phoneNumber) query.push({ phoneNumber });
 
     if (query.length) {
       user = await User.findOne({ $or: query });
@@ -683,19 +686,17 @@ module.exports.firebaseLogin_post = catchAsync(async (req, res) => {
 
     if (user) {
       user.firebaseUid = uid;
-      if (!user.phoneNumber && (firebasePhone || phoneNumber)) {
-        user.phoneNumber = String(firebasePhone || phoneNumber).replace(/[^0-9]/g, '');
-      }
+      if (!user.phoneNumber && phoneNumber) user.phoneNumber = phoneNumber;
       if (!user.name && (displayName || name)) user.name = displayName || name;
-      if (!user.email && (firebaseEmail || email)) user.email = (firebaseEmail || email).toLowerCase();
+      if (!user.email && email) user.email = email;
       if (!user.profileImageUrl && photoURL) user.profileImageUrl = photoURL;
       await user.save();
     } else {
       // Create new user with minimal fields
       user = new User({
         name: displayName || name || "",
-        email: (firebaseEmail || email || `user_${uid}@placeholder.local`).toLowerCase(),
-        phoneNumber: String(firebasePhone || phoneNumber || "").replace(/[^0-9]/g, ''),
+        email: email || `user_${uid}@placeholder.local`.toLowerCase(),
+        phoneNumber,
         firebaseUid: uid,
       });
 

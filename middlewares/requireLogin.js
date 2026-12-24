@@ -17,11 +17,15 @@ const JWT_SECRET_ADMIN = process.env.JWT_SECRET_ADMIN;
 const JWT_SECRET_USER = process.env.JWT_SECRET_USER;
 
 const getAdminToken = (req) => {
-  if (req.cookies && req.cookies.admin_token) return req.cookies.admin_token;
-
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authHeader.substring(7);
+    const bearer = authHeader.substring(7);
+    if (bearer) return bearer;
+  }
+
+  // CSRF: the cookie is SameSite=None, so another site can send it. Reads only.
+  if (["GET", "HEAD"].includes(req.method) && req.cookies && req.cookies.admin_token) {
+    return req.cookies.admin_token;
   }
 
   return null;
