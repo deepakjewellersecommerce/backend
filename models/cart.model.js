@@ -5,7 +5,6 @@ const ItemSchema = mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     required: [true, "product Id is required"],
     ref: "Product",
-    unique: true,
   },
   quantity: {
     type: Number,

@@ -33,14 +33,10 @@ const { requireAdminLogin, requireUserLogin } = require("../middlewares/requireL
 const ID = "64b000000000000000000001";
 let mongod, app;
 
-// Stubbed: the cart model's unique index on products.productId rejects a second empty cart (separate bug).
-mongoose.model("User_Cart").prototype.save = async function () {
-  return this;
-};
-
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
   await mongoose.connect(mongod.getUri());
+  await mongoose.model("User_Cart").init();
   app = express();
   app.use(cookieParser());
   app.use(express.json());
