@@ -32,13 +32,18 @@ const VARIANT = id();
 
 let saved, payment, variant, cartCleared;
 model("User").findById = () => ({ select: async () => ({ _id: ME }) });
-model("User_Cart").findOne = async () => ({ save: async () => (cartCleared = true) });
+let cartFilter;
+model("User_Cart").findOne = async (filter) => {
+  cartFilter = filter;
+  return { save: async () => (cartCleared = true) };
+};
 Order.init = async () => {};
 const get = (o, path) => path.split(".").reduce((v, k) => v?.[k], o);
 const matches = (o, f) =>
   Object.entries(f).every(([k, c]) => {
     if (k === "$or") return c.some((x) => matches(o, x));
     const v = get(o, k);
+    if (c && c.$in !== undefined) return c.$in.includes(v);
     if (c && c.$ne !== undefined) return v !== c.$ne;
     if (c && c.$exists !== undefined) return (v !== undefined) === c.$exists;
     return v === c;
@@ -250,4 +255,29 @@ test("the review record is storable whatever the address holds", async () => {
   await verify({ ...withVariant, shippingAddress: { pincode: "abc" } });
   assertStorable(saved[0]);
   assert.strictEqual(saved[0].paymentGatewayResponse.shippingAddress.pincode, "abc");
+});
+
+test("only the buyer's cart is emptied", async () => {
+  await verify();
+  assert.deepStrictEqual(cartFilter, { userId: ME });
+});
+
+test("a review record resolved by hand cannot be paid for again", async () => {
+  payment.status = "authorized";
+  await verify();
+  saved[0].payment_status = "COMPLETE";
+  payment.status = "captured";
+  assert.strictEqual((await verify()).status, 409);
+  assert.strictEqual(saved.length, 1);
+});
+
+test("losing a race for the order number leaves no false review record", async (t) => {
+  const create = Order.create;
+  t.after(() => (Order.create = create));
+  Order.create = async () => {
+    saved.push({ razorpayPaymentId: "pay_1", cc_orderId: "order_1", payment_status: "COMPLETE" });
+    throw Object.assign(new Error("E11000"), { code: 11000, keyPattern: { orderNumber: 1 } });
+  };
+  assert.strictEqual((await verify()).status, 409);
+  assert.strictEqual(saved.length, 1);
 });

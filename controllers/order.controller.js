@@ -775,6 +775,8 @@ module.exports.rzpPaymentVerification = async (req, res) => {
           // A record still awaiting review may be retried.
           "paymentGatewayResponse.paymentId": { $exists: false },
         },
+        // Including a review record someone has since marked paid.
+        { cc_orderId: orderCreationId, payment_status: { $in: ["COMPLETE", "REFUNDED"] } },
       ],
     });
     if (used) return errorRes(res, 409, "This payment has already been used.");
@@ -849,6 +851,9 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       order = await createOrder();
     } catch (error) {
       // The customer has paid: keep a record even if the order cannot be built.
+      // A parallel request may have completed it while this one failed.
+      if (await User_Order.findOne({ razorpayPaymentId }))
+        return errorRes(res, 409, "This payment has already been used.");
       // Not for a second use of the payment: that one already has its order.
       if (!error.keyPattern?.razorpayPaymentId && !underReview) {
         await User_Order.create({
@@ -876,7 +881,7 @@ module.exports.rzpPaymentVerification = async (req, res) => {
     await User_Order.updateMany(review, { payment_status: "FAILED" });
 
     // Empty cart
-    const cart = await User_Cart.findOne({ user: userId });
+    const cart = await User_Cart.findOne({ userId });
     if (cart) {
       cart.products = [];
       await cart.save();
