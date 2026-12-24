@@ -248,8 +248,8 @@ test("every bad payload gets the same 400 and the server keeps answering", async
     `encResp=${enc("order_id=1&order_status=Success")}`,
     `encResp=${enc(`order_id=${mine._id}`)}`,
     `encResp=${enc(`${ok}&order_status=Aborted`)}`,
-    `encResp=${enc(`${ok}&x=%00`)}`,
-    `encResp=${enc(`${ok}&x=%ff`)}`,
+    `encResp=${enc(`${ok}&bank_ref_no=%00`)}`,
+    `encResp=${enc(`${ok}&bank_ref_no=%ff`)}`,
     `encResp=${encryptBytes(Buffer.concat([Buffer.from(`${ok}&x=`), Buffer.from([0xff])]))}`,
     `encResp=${"a".repeat(40000)}`,
   ];
@@ -272,6 +272,22 @@ test("a raw & echoed in a field does not lose a genuine payment", async () => {
   const text = `order_id=${mine._id}&order_status=Success&currency=INR&amount=1500.50&billing_name=Smith & Sons`;
   await callback(ccav.encrypt(text, keyBase64, ivBase64));
   assert.strictEqual(mine.payment_status, "COMPLETE");
+});
+
+test("a literal % in a field we do not read does not lose a genuine payment", async () => {
+  const text = `order_id=${mine._id}&order_status=Success&currency=INR&amount=1500.50&billing_name=50% off&x=%00&x=2`;
+  await callback(ccav.encrypt(text, keyBase64, ivBase64));
+  assert.strictEqual(mine.payment_status, "COMPLETE");
+});
+
+test("Success after Aborted keeps the bank references for review", async () => {
+  await reply({ order_status: "Aborted" });
+  const res = await reply();
+  assert.strictEqual(res.headers.get("location"), "https://www.thetribes.in");
+  assert.strictEqual(mine.payment_status, "FAILED");
+  assert.strictEqual(mine.cc_bankRefNo, "B1");
+  assert.strictEqual(mine.paymentGatewayResponse.tracking_id, "T1");
+  assert.strictEqual(cartClears.length, 0);
 });
 
 test("a cart failure does not fail a recorded payment", async (t) => {
@@ -330,6 +346,12 @@ test("an inflated discount is clamped to what the coupon allows", async () => {
 test("no coupon means no discount", async () => {
   await createOrder({ discountAmount: 1999 });
   assert.strictEqual(created.discountAmount, 0);
+  assert.strictEqual(created.grandTotal, 2000);
+});
+
+test("empty amounts count as zero", async () => {
+  const res = await createOrder({ discountAmount: "", shippingAmount: "", taxAmount: "" });
+  assert.strictEqual(res.status, 200);
   assert.strictEqual(created.grandTotal, 2000);
 });
 

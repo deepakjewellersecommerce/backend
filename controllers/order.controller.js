@@ -832,7 +832,7 @@ module.exports.ccavenue_creatOrder_post = async (req, res) => {
 
   // Strings would concatenate into grandTotal, negatives would lower it.
   const badAmount = [discountAmount, shippingAmount, taxAmount].some(
-    (v) => v != null && !(Number.isFinite(v) && v >= 0)
+    (v) => v != null && v !== "" && !(Number.isFinite(v) && v >= 0)
   );
   if (badAmount) return errorRes(res, 400, "Invalid order amounts.");
   if (coupon_applied && !mongoose.isObjectIdOrHexString(coupon_applied))
@@ -939,6 +939,11 @@ const invalidPayment = (response) =>
 module.exports.ccavenuePayloadError = (err, request, response, next) =>
   invalidPayment(response);
 
+// Only these are read. A "%" in an echoed name or address must not reject a real payment.
+const CCAV_RESPONSE_FIELDS = new Set([
+  "order_id", "order_status", "currency", "amount", "tracking_id", "bank_ref_no",
+]);
+
 // Strict parse of the decrypted response; throws on anything malformed.
 const parseCcavResponse = (body, workingKey) => {
   const { encResp } = qs.parse(typeof body === "string" ? body : "");
@@ -947,11 +952,14 @@ const parseCcavResponse = (body, workingKey) => {
     throw new Error("Bad encResp");
 
   const data = new Map();
-  for (const pair of ccav.decrypt(encResp, ...ccavKeys(workingKey)).split("&")) {
+  const text = ccav.decrypt(encResp, ...ccavKeys(workingKey));
+  if (CONTROL_CHARS.test(text)) throw new Error("Bad characters");
+  for (const pair of text.split("&")) {
     const at = pair.indexOf("=");
     // A valueless piece is what an unencoded "&" inside an echoed value leaves.
     if (at < 1) continue;
-    const key = decodeURIComponent(pair.slice(0, at));
+    const key = pair.slice(0, at);
+    if (!CCAV_RESPONSE_FIELDS.has(key)) continue;
     const value = decodeURIComponent(pair.slice(at + 1));
     if (data.has(key) || CONTROL_CHARS.test(key + value)) throw new Error("Bad field");
     data.set(key, value);
@@ -961,37 +969,45 @@ const parseCcavResponse = (body, workingKey) => {
   return Object.fromEntries(data);
 };
 
-// Returns false only when the paid amount does not match the order.
+// Money the order cannot accept is recorded on it for manual review.
+const reviewRecord = (data) => ({
+  cc_orderId: data.order_id,
+  cc_bankRefNo: data.bank_ref_no,
+  paymentGatewayResponse: {
+    status: data.order_status,
+    amount: data.amount,
+    currency: data.currency,
+    tracking_id: data.tracking_id,
+  },
+});
+
+// Returns false when the money did not complete the order.
 const completePayment = async (data) => {
   const filter = pendingOnline(data.order_id);
   const order = await User_Order.findOne(filter);
-  // Repeat callback, or money for an order no longer pending: change nothing.
   if (!order) {
     console.warn("CCAvenue Success, order not pending:", data.order_id);
-    return true;
+    // An aborted order is FAILED; a completed one (repeat callback) is left alone.
+    const aborted = await User_Order.findOneAndUpdate(
+      { ...filter, payment_status: "FAILED" },
+      reviewRecord(data)
+    );
+    return !aborted;
   }
 
-  const references = { cc_orderId: data.order_id, cc_bankRefNo: data.bank_ref_no };
   const paid =
     data.currency === "INR" &&
     /^\d+(\.\d{1,2})?$/.test(data.amount) &&
     toPaise(data.amount) === toPaise(order.grandTotal);
   if (!paid) {
     console.warn("CCAvenue amount mismatch, review order:", data.order_id);
-    await User_Order.findOneAndUpdate(filter, {
-      ...references,
-      paymentGatewayResponse: {
-        status: data.order_status,
-        amount: data.amount,
-        currency: data.currency,
-        tracking_id: data.tracking_id,
-      },
-    });
+    await User_Order.findOneAndUpdate(filter, reviewRecord(data));
     return false;
   }
 
   const updated = await User_Order.findOneAndUpdate(filter, {
-    ...references,
+    cc_orderId: data.order_id,
+    cc_bankRefNo: data.bank_ref_no,
     payment_status: "COMPLETE",
   });
   if (updated) {
