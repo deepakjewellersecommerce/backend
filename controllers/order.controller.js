@@ -870,9 +870,12 @@ module.exports.ccavenue_creatOrder_post = async (req, res) => {
 };
 
 module.exports.ccavenuerequesthandler = (request, response) => {
+  const workingKey = process.env.CCAVENUE_WORKING_KEY;
+  const accessCode = process.env.CCAVENUE_ACCESS_CODE;
+  if (!workingKey || !accessCode)
+    return errorRes(response, 503, "Payment gateway is unavailable.");
+
   var body = "",
-    workingKey = "5843BAB2CA2A191D060233093430D41F",
-    accessCode = "AVXE03KH83CH04EXHC",
     encRequest = "",
     formbody = "";
 
@@ -899,7 +902,7 @@ module.exports.ccavenuerequesthandler = (request, response) => {
   });
 
   request.on("end", function () {
-    response.writeHeader(200, { "Content-Type": "text/html" });
+    response.writeHead(200, { "Content-Type": "text/html" });
     // response.write(formbody);
     // response.json({
     //   url: "https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction",
@@ -913,9 +916,12 @@ module.exports.ccavenuerequesthandler = (request, response) => {
 };
 
 module.exports.ccavenueresponsehandler = async (request, response) => {
+  const workingKey = process.env.CCAVENUE_WORKING_KEY;
+  if (!workingKey)
+    return errorRes(response, 503, "Payment gateway is unavailable.");
+
   var ccavEncResponse = "",
     ccavResponse = "",
-    workingKey = "5843BAB2CA2A191D060233093430D41F",
     ccavPOST = "";
 
   //Generate Md5 hash for the key and then convert in base64 string
