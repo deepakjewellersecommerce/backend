@@ -25,7 +25,8 @@ exports.decrypt = function (messagebase64, keyBase64, ivBase64) {
   const iv = Buffer.from(ivBase64, "base64");
 
   const decipher = crypto.createDecipheriv(getAlgorithm(keyBase64), key, iv);
-  let decrypted = decipher.update(messagebase64, "hex");
-  decrypted += decipher.final();
-  return decrypted;
+  // Join before decoding (a character can straddle blocks); throws on bad UTF-8.
+  return new TextDecoder("utf-8", { fatal: true }).decode(
+    Buffer.concat([decipher.update(messagebase64, "hex"), decipher.final()])
+  );
 };

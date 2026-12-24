@@ -328,7 +328,10 @@ OrderSchema.pre("save", async function (next) {
  * Static: Create order with price snapshots
  * Takes cart items and creates order with complete pricing snapshots
  */
-OrderSchema.statics.createWithSnapshots = async function (orderData) {
+OrderSchema.statics.createWithSnapshots = async function (
+  orderData,
+  { capDiscount = false } = {}
+) {
   const { Product } = require("./product.model");
   const ProductVariant = require("./product_varient");
 
@@ -401,7 +404,16 @@ OrderSchema.statics.createWithSnapshots = async function (orderData) {
   }
 
   // Calculate totals
-  const discountAmount = orderData.discountAmount || 0;
+  let discountAmount = orderData.discountAmount || 0;
+  if (capDiscount) {
+    const coupon =
+      orderData.coupon_applied &&
+      (await mongoose.model("Coupon").findById(orderData.coupon_applied));
+    discountAmount = Math.min(
+      discountAmount,
+      coupon ? coupon.calculateDiscount(subtotal) : 0
+    );
+  }
   const shippingAmount = orderData.shippingAmount || 0;
   const taxAmount = orderData.taxAmount || 0;
   const grandTotal = subtotal - discountAmount + shippingAmount + taxAmount;

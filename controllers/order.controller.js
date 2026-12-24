@@ -830,6 +830,14 @@ module.exports.ccavenue_creatOrder_post = async (req, res) => {
   const { products, coupon_applied, shippingAddress,
           discountAmount, shippingAmount, taxAmount } = req.body;
 
+  // Strings would concatenate into grandTotal, negatives would lower it.
+  const badAmount = [discountAmount, shippingAmount, taxAmount].some(
+    (v) => v != null && !(Number.isFinite(v) && v >= 0)
+  );
+  if (badAmount) return errorRes(res, 400, "Invalid order amounts.");
+  if (coupon_applied && !mongoose.isObjectIdOrHexString(coupon_applied))
+    return errorRes(res, 400, "Invalid coupon.");
+
   if (!products || !shippingAddress)
     return errorRes(res, 400, "All fields are required.");
   if (products.length === 0) return errorRes(res, 400, "Cart is empty.");
@@ -852,7 +860,7 @@ module.exports.ccavenue_creatOrder_post = async (req, res) => {
       discountAmount,
       shippingAmount,
       taxAmount,
-    });
+    }, { capDiscount: true });
 
     await order.populate([
       { path: "buyer", select: "_id displayName email" },
@@ -869,159 +877,154 @@ module.exports.ccavenue_creatOrder_post = async (req, res) => {
   }
 };
 
-module.exports.ccavenuerequesthandler = (request, response) => {
+// Request fields a browser may set. order_id, amount and currency are ours.
+const CCAV_REQUEST_FIELDS = [
+  "merchant_id", "redirect_url", "cancel_url", "language",
+  ...["name", "address", "city", "state", "zip", "country", "tel", "email"].map((f) => `billing_${f}`),
+  ...["name", "address", "city", "state", "zip", "country", "tel"].map((f) => `delivery_${f}`),
+  ...[1, 2, 3, 4, 5].map((n) => `merchant_param${n}`),
+  "promo_code", "customer_identifier", "integration_type", "tid",
+];
+const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/;
+
+// AES key is the MD5 of the working key, IV is fixed: both are CCAvenue's scheme.
+const ccavKeys = (workingKey) => [
+  crypto.createHash("md5").update(workingKey).digest("base64"),
+  Buffer.from([...Array(16).keys()]).toString("base64"),
+];
+
+// One rounding for the amount we send and the amount we accept back.
+const toPaise = (amount) => Math.round(Number(Number(amount).toFixed(2)) * 100);
+
+const pendingOnline = (_id) => ({
+  _id,
+  payment_mode: "ONLINE",
+  payment_status: "PENDING",
+});
+
+module.exports.ccavenuerequesthandler = catchAsync(async (request, response) => {
   const workingKey = process.env.CCAVENUE_WORKING_KEY;
   const accessCode = process.env.CCAVENUE_ACCESS_CODE;
   if (!workingKey || !accessCode)
     return errorRes(response, 503, "Payment gateway is unavailable.");
 
-  var body = "",
-    encRequest = "",
-    formbody = "";
+  const body = qs.parse(typeof request.body === "string" ? request.body : "");
+  const order =
+    mongoose.isObjectIdOrHexString(body.order_id) &&
+    (await User_Order.findOne({ _id: body.order_id, buyer: request.user._id }));
+  if (!order) return errorRes(response, 404, "Order not found.");
+  if (order.payment_mode !== "ONLINE" || order.payment_status !== "PENDING")
+    return errorRes(response, 409, "Order is not awaiting online payment.");
 
-  //Generate Md5 hash for the key and then convert in base64 string
-  var md5 = crypto.createHash("md5").update(workingKey).digest();
-  var keyBase64 = Buffer.from(md5).toString("base64");
+  const params = new URLSearchParams();
+  for (const field of CCAV_REQUEST_FIELDS) {
+    // A newline echoed back would fail the callback's strict parse.
+    if (typeof body[field] === "string")
+      params.set(field, body[field].split(CONTROL_CHARS).join(" "));
+  }
+  params.set("order_id", body.order_id);
+  params.set("amount", order.grandTotal.toFixed(2));
+  params.set("currency", "INR");
 
-  //Initializing Vector and then convert in base64 string
-  var ivBase64 = Buffer.from([
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
-    0x0c, 0x0d, 0x0e, 0x0f,
-  ]).toString("base64");
+  const encRequest = ccav.encrypt(params.toString(), ...ccavKeys(workingKey));
+  const url = `https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction&encRequest=${encRequest}&access_code=${accessCode}`;
+  response.writeHead(200, { "Content-Type": "text/html" });
+  response.end(url);
+});
 
-  request.on("data", function (data) {
-    body += data;
-    encRequest = ccav.encrypt(body, keyBase64, ivBase64);
-    // formbody =
-    //   '<form id="nonseamless" method="post" name="redirect" action="https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction"/> <input type="hidden" id="encRequest" name="encRequest" value="' +
-    //   encRequest +
-    //   '"><input type="hidden" name="access_code" id="access_code" value="' +
-    //   accessCode +
-    //   '"><script language="javascript">document.redirect.submit();</script></form>';
-    url = `https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction&encRequest=${encRequest}&access_code=${accessCode}`;
-  });
+const invalidPayment = (response) =>
+  errorRes(response, 400, "Invalid payment response.");
 
-  request.on("end", function () {
-    response.writeHead(200, { "Content-Type": "text/html" });
-    // response.write(formbody);
-    // response.json({
-    //   url: "https://secure.ccavenue.com/transaction/transaction.do?command=initiateTransaction",
-    //   encRequest,
-    //   accessCode,
-    // });
-    response.write(url);
-    response.end();
-  });
-  return;
+// Also catches the body parser (too large, bad encoding).
+module.exports.ccavenuePayloadError = (err, request, response, next) =>
+  invalidPayment(response);
+
+// Strict parse of the decrypted response; throws on anything malformed.
+const parseCcavResponse = (body, workingKey) => {
+  const { encResp } = qs.parse(typeof body === "string" ? body : "");
+  // Node silently drops invalid hex, so check it first.
+  if (typeof encResp !== "string" || !/^(?:[0-9a-f]{32})+$/i.test(encResp))
+    throw new Error("Bad encResp");
+
+  const data = new Map();
+  for (const pair of ccav.decrypt(encResp, ...ccavKeys(workingKey)).split("&")) {
+    const at = pair.indexOf("=");
+    // A valueless piece is what an unencoded "&" inside an echoed value leaves.
+    if (at < 1) continue;
+    const key = decodeURIComponent(pair.slice(0, at));
+    const value = decodeURIComponent(pair.slice(at + 1));
+    if (data.has(key) || CONTROL_CHARS.test(key + value)) throw new Error("Bad field");
+    data.set(key, value);
+  }
+  if (!mongoose.isObjectIdOrHexString(data.get("order_id")) || !data.get("order_status"))
+    throw new Error("Missing fields");
+  return Object.fromEntries(data);
 };
 
-module.exports.ccavenueresponsehandler = async (request, response) => {
+// Returns false only when the paid amount does not match the order.
+const completePayment = async (data) => {
+  const filter = pendingOnline(data.order_id);
+  const order = await User_Order.findOne(filter);
+  // Repeat callback, or money for an order no longer pending: change nothing.
+  if (!order) {
+    console.warn("CCAvenue Success, order not pending:", data.order_id);
+    return true;
+  }
+
+  const references = { cc_orderId: data.order_id, cc_bankRefNo: data.bank_ref_no };
+  const paid =
+    data.currency === "INR" &&
+    /^\d+(\.\d{1,2})?$/.test(data.amount) &&
+    toPaise(data.amount) === toPaise(order.grandTotal);
+  if (!paid) {
+    console.warn("CCAvenue amount mismatch, review order:", data.order_id);
+    await User_Order.findOneAndUpdate(filter, {
+      ...references,
+      paymentGatewayResponse: {
+        status: data.order_status,
+        amount: data.amount,
+        currency: data.currency,
+        tracking_id: data.tracking_id,
+      },
+    });
+    return false;
+  }
+
+  const updated = await User_Order.findOneAndUpdate(filter, {
+    ...references,
+    payment_status: "COMPLETE",
+  });
+  if (updated) {
+    // The payment is recorded; a cart failure must not fail the callback.
+    await User_Cart.updateOne({ userId: updated.buyer }, { $set: { products: [] } })
+      .catch((err) => console.error("CCAvenue cart clear failed:", err.message));
+  }
+  return true;
+};
+
+module.exports.ccavenueresponsehandler = catchAsync(async (request, response) => {
   const workingKey = process.env.CCAVENUE_WORKING_KEY;
   if (!workingKey)
     return errorRes(response, 503, "Payment gateway is unavailable.");
 
-  var ccavEncResponse = "",
-    ccavResponse = "",
-    ccavPOST = "";
+  // NOTE: AES-CBC carries no integrity check; only CCAvenue's status API can
+  // prove this message is genuine.
+  let data;
+  try {
+    data = parseCcavResponse(request.body, workingKey);
+  } catch (err) {
+    // Messages are ours or from crypto/URI decoding; no payload in them.
+    console.warn("CCAvenue callback rejected:", err.message);
+    return invalidPayment(response);
+  }
 
-  //Generate Md5 hash for the key and then convert in base64 string
-  var md5 = crypto.createHash("md5").update(workingKey).digest();
-  var keyBase64 = Buffer.from(md5).toString("base64");
-
-  //Initializing Vector and then convert in base64 string
-  var ivBase64 = Buffer.from([
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
-    0x0c, 0x0d, 0x0e, 0x0f,
-  ]).toString("base64");
-
-  request.on("data", function (data) {
-    ccavEncResponse += data;
-    ccavPOST = qs.parse(ccavEncResponse);
-    var encryption = ccavPOST.encResp;
-    ccavResponse = ccav.decrypt(encryption, keyBase64, ivBase64);
-  });
-
-  request.on("end", async function () {
-    console.log(ccavResponse, "<<ccaveres");
-
-    const orderData = JSON.parse(
-      '{"' + ccavResponse.replace(/&/g, '","').replace(/=/g, '":"') + '"}',
-      function (key, value) {
-        return key === "" ? value : decodeURIComponent(value);
-      }
-    );
-    console.log(orderData, "<<<orderData");
-
-    if (orderData.order_status === "Success") {
-      const orderUpdates = {
-        cc_orderId: orderData.order_id,
-        cc_bankRefNo: orderData.bank_ref_no,
-        payment_status: "COMPLETE",
-        order_price: `${orderData.amount} ${orderData.currency}`,
-        shippingAddress: {
-          address: `${orderData.delivery_name}, ${orderData.delivery_address}, ${orderData.delivery_city}, ${orderData.delivery_state}, ${orderData.delivery_country}, ${orderData.delivery_tel}`,
-          pincode: orderData.delivery_zip,
-        },
-      };
-
-      await User_Order.findByIdAndUpdate(orderData.order_id, orderUpdates, {
-        new: true,
-      })
-        .then(async (updatedOrder) => {
-          console.log(updatedOrder, "<<<updated Order");
-          // update products' availability
-          // await Promise.all(
-          //   updatedOrder.products.map(async (item) => {
-          //     try {
-          //       const product = await Product.findById(item.product._id);
-          //       product.availability = product.availability - item.quantity;
-          //       await product.save();
-          //     } catch (err) {
-          //       internalServerError(res, err);
-          //     }
-          //   })
-          // );
-          // empty cart
-          const cart = await User_Cart.findOne({ user: updatedOrder.buyer });
-          cart.products = [];
-          await cart.save();
-        })
-        .catch((err) => console.log(err));
-
-      // var pData = "";
-      // pData = "<table border=1 cellspacing=2 cellpadding=2><tr><td>";
-      // pData = pData + ccavResponse.replace(/=/gi, "</td><td>");
-      // pData = pData.replace(/&/gi, "</td></tr><tr><td>");
-      // pData = pData + "</td></tr></table>";
-      // htmlcode =
-      //   '<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><title>Response Handler</title></head><body><center><font size="4" color="blue"><b>Response Page</b></font><br>' +
-      //   pData +
-      //   "</center><br></body></html>";
-      // response.writeHeader(200, { "Content-Type": "text/html" });
-      // response.write(htmlcode);
-      // response.end();
-
-      response
-        .writeHead(301, {
-          Location: "https://www.thetribes.in/#/cart",
-        })
-        .end();
-    } else if (orderData.order_status === "Aborted") {
-      await User_Order.findByIdAndDelete(orderData.order_id)
-        .then((deletedOrder) => console.log(deletedOrder, "<< Order deleted."))
-        .catch((err) => console.log(err));
-
-      response
-        .writeHead(301, {
-          Location: "https://www.thetribes.in",
-        })
-        .end();
-    } else {
-      response
-        .writeHead(301, {
-          Location: `https://www.thetribes.in`,
-        })
-        .end();
-    }
-  });
-};
+  let location = "https://www.thetribes.in";
+  if (data.order_status === "Success") {
+    if (await completePayment(data)) location = "https://www.thetribes.in/#/cart";
+  } else if (data.order_status === "Aborted") {
+    await User_Order.findOneAndUpdate(pendingOnline(data.order_id), {
+      payment_status: "FAILED",
+    });
+  }
+  response.writeHead(301, { Location: location }).end();
+});
