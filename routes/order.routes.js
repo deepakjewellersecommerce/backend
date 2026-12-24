@@ -7,6 +7,8 @@ const {
 const validate = require("../validation/validate");
 const { placeOrderValidation } = require("../validation/order");
 const router = express.Router();
+// CCAvenue bodies are not JSON; read them whole, whatever the content type says.
+const rawBody = express.text({ type: () => true, limit: "32kb" });
 
 router.post(
   "/user/order/place",
@@ -94,12 +96,15 @@ router.post(
 router.post(
   "/ccavenuerequesthandler",
   requireUserLogin,
+  rawBody,
   orderController.ccavenuerequesthandler
 );
 
 router.post(
   "/ccavenueresponsehandler",
   // requireUserLogin,
+  rawBody,
+  orderController.ccavenuePayloadError, // parser errors only, so before the handler
   orderController.ccavenueresponsehandler
 );
 
