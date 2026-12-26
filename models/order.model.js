@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const { ObjectId } = mongoose.Types;
 const { METAL_TYPES } = require("./metal-price.model");
 const { PRICING_MODES } = require("./product.model");
+const DocumentSequence = require("./document-sequence.model");
 
 /**
  * Price Breakdown Snapshot Schema
@@ -308,11 +309,20 @@ OrderSchema.virtual("totalItems").get(function () {
 OrderSchema.pre("save", async function (next) {
   if (this.isNew && !this.orderNumber) {
     const date = new Date();
-    const prefix = `DJ${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}`;
-    const count = await this.constructor.countDocuments({
-      orderNumber: { $regex: `^${prefix}` }
-    });
-    this.orderNumber = `${prefix}${String(count + 1).padStart(6, "0")}`;
+    const month = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const prefix = `DJ${month}`;
+    const next = await DocumentSequence.allocate(
+      { docType: "ORDER", series: "DJ", fiscalYear: month, branch: "MAIN" },
+      async () => {
+        const last = await this.constructor
+          .findOne({ orderNumber: new RegExp(`^${prefix}\\d+$`) }, "orderNumber")
+          .sort({ orderNumber: -1 })
+          .collation({ locale: "en", numericOrdering: true })
+          .lean();
+        return last ? Number(last.orderNumber.slice(prefix.length)) : 0;
+      }
+    );
+    this.orderNumber = `${prefix}${String(next).padStart(6, "0")}`;
   }
 
   // Add status to history if changed (skip if updateStatus() already handled it)

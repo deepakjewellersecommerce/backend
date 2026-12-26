@@ -1,15 +1,12 @@
 const GatePass=require('../models/gate-pass.model');const Policy=require('../models/gate-pass-policy.model').GatePassPolicy;const Seq=require('../models/document-sequence.model');const Esc=require('../models/gate-pass-escalation.model');const ApiError=require('../utility/ApiError');const movement=require('./stock-movement.service');const {fiscalYear}=require('./tax-invoice.service');
 async function nextPassNumber(series){
   const fy=fiscalYear(),prefix=`${series}/${fy}/`,counter={docType:'GATE_PASS',series,fiscalYear:fy,branch:'MAIN'};
-  const increment=()=>Seq.findOneAndUpdate(counter,{$inc:{nextNumber:1}},{new:true});
-  let row=await increment();
-  if(!row){
-    // New counter: continue after passes already numbered with this prefix (numeric order, so 10000 > 9999).
+  const next=await Seq.allocate(counter,async()=>{
+    // Continue after passes already numbered with this prefix (numeric order, so 10000 > 9999).
     const last=await GatePass.findOne({passNumber:new RegExp(`^${prefix}\\d+$`)},'passNumber').sort({passNumber:-1}).collation({locale:'en',numericOrdering:true}).lean();
-    await Seq.findOneAndUpdate(counter,{$setOnInsert:{nextNumber:last?Number(last.passNumber.slice(prefix.length)):0}},{upsert:true});
-    row=await increment();
-  }
-  return prefix+String(row.nextNumber).padStart(4,'0');
+    return last?Number(last.passNumber.slice(prefix.length)):0;
+  });
+  return prefix+String(next).padStart(4,'0');
 }
 async function issue(data,actor){const p=await Policy.findOne({flow:data.flow});if(!p||!p.isConfigured)throw new ApiError(409,'GATEPASS_POLICY_UNCONFIGURED');const series=data.type||'RGP';if(!['RGP','NRGP'].includes(series))throw new ApiError(400,'GATEPASS_TYPE_INVALID');const pass=await GatePass.create({passNumber:await nextPassNumber(series),flow:data.flow,type:series,items:data.items||[],fromNode:data.fromNode,toParty:data.toParty,slaSnapshot:p.toObject(),dueAt:new Date(Date.now()+p.slaMinutes*60000),maker:actor,auditTrail:[{action:'ISSUED',actor,at:new Date()}]});for(const item of pass.items){await movement.postMovement({type:'GATE_PASS_OUT',from:pass.fromNode,product:item.product,variant:item.variant,quantity:item.quantity||1,rfidCodes:item.rfidCode?[item.rfidCode]:[],performedBy:actor,reference:{kind:'GATE_PASS',gatePass:pass._id}});}return pass;}
 async function action(id,action,actor){const pass=await GatePass.findById(id);if(!pass)throw new ApiError(404,'GATEPASS_NOT_FOUND');if(action==='RETURN'){for(const item of pass.items){await movement.postMovement({type:'GATE_PASS_IN',to:pass.fromNode,product:item.product,variant:item.variant,quantity:item.quantity||1,rfidCodes:item.rfidCode?[item.rfidCode]:[],performedBy:actor,reference:{kind:'GATE_PASS_RETURN',gatePass:pass._id}});}pass.status='RETURNED';pass.closedAt=new Date();await Esc.deleteMany({pass:pass._id});}else if(action==='CLOSE'||action==='CONVERT'){pass.status='CLOSED';pass.closedAt=new Date();await Esc.deleteMany({pass:pass._id});}else if(action==='APPROVE'){pass.status='ISSUED';pass.approvals.push({actor,at:new Date()});}else if(action==='RECEIVE')pass.status='IN_TRANSIT';pass.auditTrail.push({action,actor,at:new Date()});await pass.save();return pass;}
