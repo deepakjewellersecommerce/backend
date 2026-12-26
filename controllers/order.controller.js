@@ -854,20 +854,25 @@ module.exports.rzpPaymentVerification = async (req, res) => {
     };
     const unverified = () =>
       errorRes(res, 400, "Payment could not be verified. Please contact support.");
+    // Shared by both review saves, so the unique index allows one per payment.
+    const reviewNumber = `REVIEW-${razorpayPaymentId}`;
     // A retry that still cannot complete must not pile up records.
     const underReview = await User_Order.findOne(review);
     if (underReview && payment.status !== "captured") return unverified();
 
     const createOrder = () => User_Order.createWithSnapshots(orderData, {
       capDiscount: true,
-      settle: (grandTotal) =>
-        paidFor(grandTotal)
-          ? { payment_status: "COMPLETE", razorpayPaymentId }
-          : {
-              // Kept for manual review; never dropped.
-              payment_status: "PENDING",
-              paymentGatewayResponse: gatewayResponse,
-            },
+      settle: (grandTotal) => {
+        if (paidFor(grandTotal)) return { payment_status: "COMPLETE", razorpayPaymentId };
+        // An older review record may carry a DJ number, which the index cannot catch.
+        if (underReview) throw Object.assign(new Error("Already under review."), { underReview: true });
+        // Kept for manual review; never dropped.
+        return {
+          orderNumber: reviewNumber,
+          payment_status: "PENDING",
+          paymentGatewayResponse: gatewayResponse,
+        };
+      },
     });
 
     let order;
@@ -879,11 +884,25 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       // A failed lookup must not stop the review record below.
       if (await User_Order.findOne({ razorpayPaymentId }).catch(() => null))
         return errorRes(res, 409, "This payment has already been used.");
+      if (error.underReview || error.keyValue?.orderNumber === reviewNumber) {
+        // The first record may have been saved before capture or during a gateway outage.
+        // Only a capture is written: a slower parallel request may hold an older status.
+        if (payment.status === "captured")
+          await User_Order.updateMany(review, {
+            "paymentGatewayResponse.amount": payment.amount,
+            "paymentGatewayResponse.currency": payment.currency,
+            "paymentGatewayResponse.status": payment.status,
+          }).catch((err) =>
+            console.error("Razorpay review record not updated:", razorpayPaymentId, err.message)
+          );
+        console.warn("Razorpay payment needs review:", razorpayPaymentId);
+        return unverified();
+      }
       // Not for a second use of the payment: that one already has its order.
       if (!error.keyPattern?.razorpayPaymentId && !underReview) {
         await User_Order.create({
           // Its own number, so a numbering collision cannot block this save too.
-          orderNumber: `REVIEW-${razorpayPaymentId}`,
+          orderNumber: reviewNumber,
           buyer: userId,
           payment_mode: "ONLINE",
           payment_status: "PENDING",

@@ -250,3 +250,129 @@ describe("a Razorpay request the validator refuses", () => {
     });
   }
 });
+
+describe("one Razorpay payment leaves one review record", () => {
+  const spy = () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    return vi.spyOn(console, "warn").mockImplementation(() => {});
+  };
+  const refused = (res) => {
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe("Payment could not be verified. Please contact support.");
+  };
+  const open = { orderNumber: "REVIEW-pay_1", payment_status: "PENDING" };
+  const reported = { paymentId: "pay_1", amount: 100, currency: "INR", status: "captured" };
+
+  test("sent three times with a wrong captured amount", async () => {
+    const warn = spy();
+    payment.amount = 100;
+    for (let attempt = 0; attempt < 3; attempt++) refused(await verify());
+    expect(await saved()).toMatchObject([{ ...open, paymentGatewayResponse: reported }]);
+    expect(warn.mock.calls).toEqual(Array(3).fill(["Razorpay payment needs review:", "pay_1"]));
+  });
+
+  test("sent 5 times in parallel", async () => {
+    spy();
+    payment.amount = 100;
+    for (const res of await Promise.all(Array.from({ length: 5 }, () => verify()))) refused(res);
+    expect(await saved()).toMatchObject([open]);
+  });
+
+  test("an older review record with a DJ number gets no second one", async () => {
+    spy();
+    payment.amount = 100;
+    await Order.collection.insertOne({
+      orderNumber: "DJ202611000001",
+      buyer: ME,
+      payment_mode: "ONLINE",
+      payment_status: "PENDING",
+      cc_orderId: "order_1",
+      paymentGatewayResponse: { paymentId: "pay_1" },
+    });
+    refused(await verify());
+    expect(await saved()).toMatchObject([
+      { orderNumber: "DJ202611000001", paymentGatewayResponse: reported },
+    ]);
+  });
+
+  for (const [name, firstTry] of [
+    ["an authorized payment", () => (payment.status = "authorized")],
+    [
+      "a gateway outage",
+      () => vi.spyOn(razorpayInstance.payments, "fetch").mockRejectedValueOnce(new Error("down")),
+    ],
+  ]) {
+    test(`after ${name}, the record shows what was captured`, async () => {
+      spy();
+      payment.amount = 100;
+      firstTry();
+      refused(await verify());
+      payment.status = "captured";
+      refused(await verify());
+      expect(await saved()).toMatchObject([{ ...open, paymentGatewayResponse: reported }]);
+    });
+  }
+
+  test("a slower request from before capture does not hide the capture", async () => {
+    spy();
+    const create = Order.createWithSnapshots;
+    vi.spyOn(Order, "createWithSnapshots").mockImplementationOnce(async (...args) => {
+      // The first request has found no record yet; the second one now saves it.
+      payment = { ...payment, status: "captured" };
+      refused(await verify());
+      return create.apply(Order, args);
+    });
+    payment = { ...payment, amount: 100, status: "authorized" };
+    refused(await verify());
+    expect(await saved()).toMatchObject([{ ...open, paymentGatewayResponse: reported }]);
+  });
+
+  test("a record from an unbuildable order keeps its items and error", async () => {
+    spy();
+    payment.amount = 100;
+    expect((await verify({ products: items(1.5) })).status).toBe(500);
+    refused(await verify());
+    expect(await saved()).toMatchObject([
+      {
+        ...open,
+        paymentGatewayResponse: {
+          ...reported,
+          items: [{ quantity: 1.5 }],
+          shippingAddress: { address: "x" },
+          error: "Quantity must be a whole number.",
+        },
+      },
+    ]);
+  });
+
+  test("mismatched twice, then the right amount completes the order", async () => {
+    spy();
+    payment.amount = 100;
+    refused(await verify());
+    refused(await verify());
+    payment.amount = 200000;
+    expect((await verify()).status).toBe(200);
+    const records = await Order.find().sort({ payment_status: 1 }).lean();
+    expect(records).toMatchObject([
+      { payment_status: "COMPLETE", orderNumber: expect.stringMatching(/^DJ\d+$/) },
+      { payment_status: "FAILED", orderNumber: "REVIEW-pay_1" },
+    ]);
+  });
+
+  test("two payments on one Razorpay order each keep a record", async () => {
+    spy();
+    payment.amount = 100;
+    const second = {
+      razorpayPaymentId: "pay_2",
+      razorpaySignature: crypto
+        .createHmac("sha256", "FAKE_RZP_SECRET")
+        .update("order_1|pay_2")
+        .digest("hex"),
+    };
+    for (const extra of [{}, second, {}, second]) refused(await verify(extra));
+    expect((await saved()).map((o) => o.orderNumber).sort()).toEqual([
+      "REVIEW-pay_1",
+      "REVIEW-pay_2",
+    ]);
+  });
+});
