@@ -89,6 +89,9 @@ const verify = (extra = {}) =>
     ...extra,
   });
 
+const ccavenue = (products) =>
+  post("/ccavenue-createOrder", { products, shippingAddress: { address: "x" } });
+
 const saved = () => Order.find().lean();
 
 describe("a wrong Razorpay signature", () => {
@@ -105,6 +108,68 @@ describe("a wrong Razorpay signature", () => {
       expect(res.body.error.message).toBe("Transaction not legit!.");
       expect(await saved()).toEqual([]);
       expect(warn.mock.calls).toEqual([["Razorpay signature mismatch:", "pay_1"]]);
+    });
+  }
+});
+
+describe("CCAvenue quantities", () => {
+  for (const quantity of [2, "2"]) {
+    test(`${JSON.stringify(quantity)} works`, async () => {
+      expect((await ccavenue(items(quantity))).status).toBe(200);
+      expect(await saved()).toMatchObject([{ grandTotal: 2000, items: [{ quantity: 2 }] }]);
+    });
+  }
+
+  for (const [name, products] of [
+    ...[1.5, 0.5, 0, -1, "1.5", "abc", "", null, true, [2], undefined].map((q) => [
+      `quantity ${JSON.stringify(q)}`,
+      items(q),
+    ]),
+    ["a cart mixing 5 and -1", items(5, -1)],
+    ["a null list item", [null]],
+  ]) {
+    test(`${name} is refused`, async () => {
+      const res = await ccavenue(products);
+      expect(res.status).toBe(400);
+      expect(res.body.error.message).toBe("Invalid quantity.");
+      expect(await saved()).toEqual([]);
+    });
+  }
+
+  test("a non-array product list is still answered", async () => {
+    expect((await ccavenue("abc")).status).toBe(500);
+    expect(await saved()).toEqual([]);
+  });
+});
+
+describe("Razorpay quantities", () => {
+  test("2 completes the order", async () => {
+    expect((await verify()).status).toBe(200);
+    expect(await saved()).toMatchObject([{ payment_status: "COMPLETE", items: [{ quantity: 2 }] }]);
+  });
+
+  // The amount paid matches the bad total, so only the quantity can stop the order.
+  for (const [name, products, rupees] of [
+    ["1.5", items(1.5), 1500],
+    ["0.5", items(0.5), 500],
+    ["-1", items(-1), -1000],
+    ["5 and -1", items(5, -1), 4000],
+  ]) {
+    test(`a captured payment with quantity ${name} leaves one review record`, async () => {
+      payment.amount = rupees * 100;
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect((await verify({ products })).status).toBe(500);
+        const records = await saved();
+        expect(records).toMatchObject([
+          {
+            orderNumber: "REVIEW-pay_1",
+            payment_status: "PENDING",
+            paymentGatewayResponse: { paymentId: "pay_1" },
+          },
+        ]);
+        expect(records[0].items).toEqual([]);
+      }
     });
   }
 });

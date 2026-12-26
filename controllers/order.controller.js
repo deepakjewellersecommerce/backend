@@ -975,6 +975,12 @@ module.exports.ccavenue_creatOrder_post = async (req, res) => {
   if (products.length === 0) return errorRes(res, 400, "Cart is empty.");
 
   try {
+    // Numbers and numeric strings only: Number() would let true and [2] through.
+    const isQuantity = (q) =>
+      ["number", "string"].includes(typeof q) && Number.isInteger(Number(q)) && Number(q) > 0;
+    if (!products.every((item) => isQuantity(item?.quantity)))
+      return errorRes(res, 400, "Invalid quantity.");
+
     // Map frontend products to cartItems
     const cartItems = products.map((item) => ({
       productId: item.product,
