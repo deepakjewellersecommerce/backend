@@ -193,7 +193,7 @@ describe("shipping", () => {
     expect(order).toMatchObject({ shippingAmount: 0, grandTotal: 4500 });
   });
 
-  for (const threshold of [undefined, "", "  ", "abc", "-1"]) {
+  for (const threshold of [undefined, "", "  ", "abc", "-1", "0", "0.00"]) {
     test(`threshold ${JSON.stringify(threshold)} means shipping is charged`, async () => {
       // Written past the schema, which refuses an empty value.
       if (threshold !== undefined)

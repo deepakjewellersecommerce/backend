@@ -36,7 +36,8 @@ const codShipping = async (subtotal) => {
   });
   const amountOf = (name) => toAmount(constants.find((c) => c.name === name)?.value);
   const threshold = amountOf("purchase-threshold");
-  if (threshold !== null && subtotal >= threshold) return 0;
+  // The admin form saves 0 when nothing is set, so 0 means "not set", not "always free".
+  if (threshold && subtotal >= threshold) return 0;
   const charges = amountOf("shipping-charges");
   if (charges === null) console.warn("shipping-charges is missing or invalid; charging no shipping.");
   return charges ?? 0;
