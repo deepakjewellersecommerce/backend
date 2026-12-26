@@ -313,6 +313,20 @@ describe("one Razorpay payment leaves one review record", () => {
     });
   }
 
+  test("a slower request from before capture does not hide the capture", async () => {
+    spy();
+    const create = Order.createWithSnapshots;
+    vi.spyOn(Order, "createWithSnapshots").mockImplementationOnce(async (...args) => {
+      // The first request has found no record yet; the second one now saves it.
+      payment = { ...payment, status: "captured" };
+      refused(await verify());
+      return create.apply(Order, args);
+    });
+    payment = { ...payment, amount: 100, status: "authorized" };
+    refused(await verify());
+    expect(await saved()).toMatchObject([{ ...open, paymentGatewayResponse: reported }]);
+  });
+
   test("a record from an unbuildable order keeps its items and error", async () => {
     spy();
     payment.amount = 100;

@@ -886,7 +886,8 @@ module.exports.rzpPaymentVerification = async (req, res) => {
         return errorRes(res, 409, "This payment has already been used.");
       if (error.underReview || error.keyValue?.orderNumber === reviewNumber) {
         // The first record may have been saved before capture or during a gateway outage.
-        if (payment.status)
+        // Only a capture is written: a slower parallel request may hold an older status.
+        if (payment.status === "captured")
           await User_Order.updateMany(review, {
             "paymentGatewayResponse.amount": payment.amount,
             "paymentGatewayResponse.currency": payment.currency,
