@@ -216,3 +216,37 @@ describe("an empty coupon", () => {
     expect(await saved()).toEqual([]);
   });
 });
+
+describe("a Razorpay request the validator refuses", () => {
+  const spy = () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    return vi.spyOn(console, "warn").mockImplementation(() => {});
+  };
+
+  for (const [name, extra] of [
+    ['quantity "2"', { products: items("2") }],
+    ["no payment_status", { payment_status: undefined }],
+    ['coupon "abc"', { coupon_applied: "abc" }],
+  ]) {
+    test(`with ${name} logs the payment id once`, async () => {
+      const warn = spy();
+      const res = await verify(extra);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: expect.stringContaining("Validation error") });
+      expect(await saved()).toEqual([]);
+      expect(warn.mock.calls).toEqual([["Razorpay request refused:", "pay_1"]]);
+    });
+  }
+
+  for (const [name, send] of [
+    ["no payment id", () => verify({ razorpayPaymentId: undefined, payment_status: undefined })],
+    ["a non-string payment id", () => verify({ razorpayPaymentId: { address: "x" } })],
+    ["no body", () => post("/rzp/payment-verification")],
+  ]) {
+    test(`with ${name} is answered 400 and logs nothing`, async () => {
+      const warn = spy();
+      expect((await send()).status).toBe(400);
+      expect(warn).not.toHaveBeenCalled();
+    });
+  }
+});

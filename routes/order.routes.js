@@ -18,12 +18,23 @@ router.post(
 );
 
 
+// The customer may have paid already: a refused request must still leave the payment id.
+const validatePayment = (req, res, next) => {
+  let passed = false;
+  validate(placeOrderValidation)(req, res, () => {
+    passed = true;
+    next();
+  });
+  const id = req.body?.razorpayPaymentId;
+  if (!passed && typeof id === "string") console.warn("Razorpay request refused:", id);
+};
+
 // rzp
 router.post("/rzp/order", requireUserLogin, orderController.createRzpOrder_post);
 router.post(
   "/rzp/payment-verification",
   requireUserLogin,
-  validate(placeOrderValidation),
+  validatePayment,
   orderController.rzpPaymentVerification
 );
 
