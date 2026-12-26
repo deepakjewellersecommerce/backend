@@ -768,7 +768,6 @@ module.exports.rzpPaymentVerification = async (req, res) => {
       products,
       coupon_applied,
       shippingAddress,
-      payment_mode,
       discountAmount,
       shippingAmount,
       taxAmount,

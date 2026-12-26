@@ -96,11 +96,7 @@ const orderItemSchema = new mongoose.Schema(
     quantity: {
       type: Number,
       required: true,
-      min: 1,
-      validate: {
-        validator: Number.isInteger,
-        message: "Quantity must be a whole number."
-      }
+      min: 1
     },
     // Unit price at order time
     price: {
@@ -345,6 +341,10 @@ OrderSchema.statics.createWithSnapshots = async function (
   let subtotal = 0;
 
   for (const cartItem of orderData.cartItems) {
+    // Not a schema rule: older orders with a fraction must stay editable.
+    if (!Number.isInteger(Number(cartItem.quantity)))
+      throw new Error("Quantity must be a whole number.");
+
     const product = await Product.findById(cartItem.productId).populate(
       "subcategoryId"
     );

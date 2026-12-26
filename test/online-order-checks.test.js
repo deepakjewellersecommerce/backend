@@ -173,3 +173,15 @@ describe("Razorpay quantities", () => {
     });
   }
 });
+
+test("an old order with a fractional quantity can still be cancelled", async () => {
+  const { insertedId } = await Order.collection.insertOne({
+    buyer: ME,
+    payment_mode: "ONLINE",
+    payment_status: "PENDING",
+    order_status: "PLACED",
+    items: [{ _id: oid(), product: oid(), productTitle: "Ring", quantity: 1.5, price: 1000, lineTotal: 1500 }],
+  });
+  await (await Order.findById(insertedId)).updateStatus("CANCELLED_BY_ADMIN");
+  expect(await saved()).toMatchObject([{ order_status: "CANCELLED_BY_ADMIN" }]);
+});
