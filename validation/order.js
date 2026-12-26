@@ -33,7 +33,7 @@ const OrderStatusEnum = z.enum([
 // The complete order schema
 const OrderSchema = z.object({
   products: z.array(ProductItemSchema),
-  coupon_applied: ObjectIdSchema.optional().nullable(),
+  coupon_applied: ObjectIdSchema.nullish().or(z.literal("")),
   shippingAddress: ShippingAddressSchema,
   payment_mode: PaymentModeEnum,
   payment_status: PaymentStatusEnum,

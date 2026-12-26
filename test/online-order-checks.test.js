@@ -89,8 +89,8 @@ const verify = (extra = {}) =>
     ...extra,
   });
 
-const ccavenue = (products) =>
-  post("/ccavenue-createOrder", { products, shippingAddress: { address: "x" } });
+const ccavenue = (products, extra = {}) =>
+  post("/ccavenue-createOrder", { products, shippingAddress: { address: "x" }, ...extra });
 
 const saved = () => Order.find().lean();
 
@@ -184,4 +184,35 @@ test("an old order with a fractional quantity can still be cancelled", async () 
   });
   await (await Order.findById(insertedId)).updateStatus("CANCELLED_BY_ADMIN");
   expect(await saved()).toMatchObject([{ order_status: "CANCELLED_BY_ADMIN" }]);
+});
+
+describe("an empty coupon", () => {
+  const noDiscount = { discountAmount: 0, grandTotal: 2000 };
+
+  test("completes a captured Razorpay order with no discount", async () => {
+    expect((await verify({ coupon_applied: "", discountAmount: 500 })).status).toBe(200);
+    const records = await saved();
+    expect(records).toMatchObject([{ payment_status: "COMPLETE", ...noDiscount }]);
+    expect(records[0].coupon_applied).toBeNull();
+  });
+
+  test("keeps one review record when the Razorpay amount does not match", async () => {
+    payment.amount = 100;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await verify({ coupon_applied: "" })).body.error.message).toMatch("could not be verified");
+    expect(await saved()).toMatchObject([{ payment_status: "PENDING", ...noDiscount }]);
+  });
+
+  test("places a CCAvenue order with no discount", async () => {
+    const res = await ccavenue(items(2), { coupon_applied: "", discountAmount: 500 });
+    expect(res.status).toBe(200);
+    const records = await saved();
+    expect(records).toMatchObject([noDiscount]);
+    expect(records[0].coupon_applied).toBeNull();
+  });
+
+  test("a malformed coupon is still refused by CCAvenue", async () => {
+    expect((await ccavenue(items(2), { coupon_applied: "abc" })).status).toBe(400);
+    expect(await saved()).toEqual([]);
+  });
 });
