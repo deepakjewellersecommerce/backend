@@ -779,15 +779,8 @@ module.exports.rzpPaymentVerification = async (req, res) => {
     const digest = shasum.digest("hex");
 
     if (digest !== razorpaySignature) {
-      // Signature mismatch — create a failed order for audit trail
-      const failedOrder = await User_Order.create({
-        buyer: userId,
-        products: products || [],
-        payment_mode: payment_mode || "ONLINE",
-        payment_status: "FAILED",
-        cc_orderId: razorpayOrderId,
-        shippingAddress,
-      });
+      // Nothing is saved for an unsigned request; the id is enough to look the payment up.
+      console.warn("Razorpay signature mismatch:", razorpayPaymentId);
       return errorRes(res, 400, "Transaction not legit!.");
     }
 
